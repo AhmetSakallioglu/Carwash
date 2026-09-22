@@ -43,6 +43,7 @@ export interface Appointment {
   appointment_code: string
   customer_name: string
   customer_phone: string
+  customer_email?: string | null
   customer_address: string
   vehicle_details: string
   service_id: string
@@ -76,6 +77,7 @@ export interface BookingSubmissionPayload {
   website_trap?: string // Honeypot
   customer_name: string
   customer_phone: string
+  customer_email: string
   customer_address: string
   zip_code?: string
   vehicle_details: string
@@ -110,6 +112,13 @@ export interface GoogleReview {
   rating: number
   relative_time_description: string
   text: string
+  publish_time?: string
+}
+
+export interface GooglePlacePhoto {
+  url: string
+  author_name: string | null
+  maps_url: string | null
 }
 
 export interface GoogleReviewsResponse {
@@ -118,6 +127,8 @@ export interface GoogleReviewsResponse {
   rating: number | null
   total_reviews: number | null
   reviews: GoogleReview[]
+  photos: GooglePlacePhoto[]
   place_url: string | null
+  photos_url: string | null
   error?: string
 }

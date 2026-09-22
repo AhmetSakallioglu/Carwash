@@ -7,6 +7,7 @@ import { createAdminClient, isSupabaseConfigured } from '@/lib/supabase/admin'
 import {
   getAppointments,
   getGalleryItems,
+  getHomepagePhotos,
   getLocationZones,
   getBusinessSettings,
 } from '@/lib/supabase/queries'
@@ -26,7 +27,8 @@ import {
   hydrateVehicleCategory,
   resolveVehicleSizeKey,
 } from '@/lib/catalog'
-import { normalizeBusinessSettings, HOMEPAGE_BEFORE_AFTER_CATEGORY } from '@/lib/settings'
+import { normalizeBusinessSettings, HOMEPAGE_BEFORE_AFTER_CATEGORY, HOMEPAGE_FLEET_CATEGORY, HOMEPAGE_HIGHLIGHTS_CATEGORY, serializeHomepageHighlights, overlayHighlightSettings } from '@/lib/settings'
+import { clearGoogleReviewsCache } from '@/lib/google-reviews'
 import { sendBookingRescheduledSMS, sendBookingCancelledSMS } from '@/lib/twilio'
 import {
   syncAppointmentToCalendar,
@@ -53,6 +55,7 @@ export type ActionResult<T = unknown> = {
 }
 
 function revalidateAdmin() {
+  clearGoogleReviewsCache()
   revalidatePath('/')
   revalidatePath('/admin')
   revalidatePath('/admin/services')
@@ -462,6 +465,67 @@ export async function reorderGalleryItemAction(
   }
 }
 
+export async function saveHomepagePhotoAction(
+  payload: Partial<GalleryItem> & { image_url: string }
+): Promise<ActionResult<GalleryItem>> {
+  return saveGalleryItemAction({
+    id: payload.id,
+    title: payload.title?.trim() || 'Our vehicle',
+    category: HOMEPAGE_FLEET_CATEGORY,
+    image_url: payload.image_url,
+    before_image_url: null,
+    sort_order: payload.sort_order,
+    is_active: payload.is_active,
+  })
+}
+
+export async function deleteHomepagePhotoAction(id: string): Promise<ActionResult> {
+  return deleteGalleryItemAction(id)
+}
+
+export async function reorderHomepagePhotoAction(
+  id: string,
+  direction: 'up' | 'down'
+): Promise<ActionResult<GalleryItem[]>> {
+  const denied = await requireAdminAccess()
+  if (denied) return denied
+  try {
+    const items = (await getHomepagePhotos()).slice().sort((a, b) => a.sort_order - b.sort_order)
+    const index = items.findIndex(item => item.id === id)
+    const swapIndex = direction === 'up' ? index - 1 : index + 1
+
+    if (index < 0 || swapIndex < 0 || swapIndex >= items.length) {
+      return { success: true, data: items }
+    }
+
+    const current = items[index]
+    const neighbor = items[swapIndex]
+    const currentOrder = current.sort_order
+    const neighborOrder = neighbor.sort_order
+
+    if (isSupabaseConfigured()) {
+      const supabase = createAdminClient()
+      const { error: firstError } = await supabase
+        .from('gallery_items')
+        .update({ sort_order: neighborOrder } as never)
+        .eq('id', current.id)
+      if (firstError) return { success: false, error: firstError.message }
+
+      const { error: secondError } = await supabase
+        .from('gallery_items')
+        .update({ sort_order: currentOrder } as never)
+        .eq('id', neighbor.id)
+      if (secondError) return { success: false, error: secondError.message }
+    }
+
+    revalidateAdmin()
+    const updated = (await getHomepagePhotos()).slice().sort((a, b) => a.sort_order - b.sort_order)
+    return { success: true, data: updated }
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : 'Failed to reorder photo' }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Location Zones & Travel Fees
 // ---------------------------------------------------------------------------
@@ -622,14 +686,8 @@ export async function saveSettingsAction(payload: Partial<BusinessSettings>): Pr
         payload.hero_vehicles_count === undefined || payload.hero_vehicles_count === null
           ? 250
           : Number(payload.hero_vehicles_count),
-      hero_rating_override:
-        payload.hero_rating_override === undefined || payload.hero_rating_override === null
-          ? null
-          : Number(payload.hero_rating_override),
-      hero_review_count_override:
-        payload.hero_review_count_override === undefined || payload.hero_review_count_override === null
-          ? null
-          : Number(payload.hero_review_count_override),
+      hero_rating_override: null,
+      hero_review_count_override: null,
       hero_stat_3_value: payload.hero_stat_3_value,
       hero_stat_3_label: payload.hero_stat_3_label,
       hero_stat_4_value: payload.hero_stat_4_value,
@@ -644,6 +702,16 @@ export async function saveSettingsAction(payload: Partial<BusinessSettings>): Pr
       before_after_after_image_url:
         payload.before_after_after_image_url?.trim() ||
         MOCK_BUSINESS_SETTINGS.before_after_after_image_url,
+      show_highlights:
+        payload.show_highlights === undefined
+          ? MOCK_BUSINESS_SETTINGS.show_highlights
+          : Boolean(payload.show_highlights),
+      highlight_1_title: payload.highlight_1_title?.trim() || MOCK_BUSINESS_SETTINGS.highlight_1_title,
+      highlight_1_body: payload.highlight_1_body?.trim() || MOCK_BUSINESS_SETTINGS.highlight_1_body,
+      highlight_2_title: payload.highlight_2_title?.trim() || MOCK_BUSINESS_SETTINGS.highlight_2_title,
+      highlight_2_body: payload.highlight_2_body?.trim() || MOCK_BUSINESS_SETTINGS.highlight_2_body,
+      highlight_3_title: payload.highlight_3_title?.trim() || MOCK_BUSINESS_SETTINGS.highlight_3_title,
+      highlight_3_body: payload.highlight_3_body?.trim() || MOCK_BUSINESS_SETTINGS.highlight_3_body,
       updated_at: new Date().toISOString(),
     }
 
@@ -652,6 +720,64 @@ export async function saveSettingsAction(payload: Partial<BusinessSettings>): Pr
       .upsert(record as never, { onConflict: 'id' })
       .select()
       .single()
+
+    if (error && /highlight_|show_highlights/i.test(error.message || '')) {
+      const {
+        show_highlights,
+        highlight_1_title,
+        highlight_1_body,
+        highlight_2_title,
+        highlight_2_body,
+        highlight_3_title,
+        highlight_3_body,
+        ...withoutHighlights
+      } = record
+      const retryHighlights = await supabase
+        .from('business_settings')
+        .upsert(withoutHighlights as never, { onConflict: 'id' })
+        .select()
+        .single()
+      if (retryHighlights.error || !retryHighlights.data) {
+        return { success: false, error: retryHighlights.error?.message || error.message }
+      }
+
+      const { data: existingHighlights } = await supabase
+        .from('gallery_items')
+        .select('id')
+        .eq('category', HOMEPAGE_HIGHLIGHTS_CATEGORY)
+        .limit(1)
+        .maybeSingle()
+
+      const highlightRecord = serializeHomepageHighlights({
+        show_highlights,
+        highlight_1_title,
+        highlight_1_body,
+        highlight_2_title,
+        highlight_2_body,
+        highlight_3_title,
+        highlight_3_body,
+      })
+
+      const highlightResult = existingHighlights?.id
+        ? await supabase
+            .from('gallery_items')
+            .update(highlightRecord as never)
+            .eq('id', existingHighlights.id)
+        : await supabase.from('gallery_items').insert(highlightRecord as never)
+
+      if (highlightResult.error) {
+        return { success: false, error: highlightResult.error.message }
+      }
+
+      revalidateAdmin()
+      return {
+        success: true,
+        data: overlayHighlightSettings(
+          normalizeBusinessSettings(retryHighlights.data as unknown as BusinessSettings),
+          highlightRecord
+        ),
+      }
+    }
 
     if (error && /show_before_after|before_after_|schema cache/i.test(error.message || '')) {
       const {

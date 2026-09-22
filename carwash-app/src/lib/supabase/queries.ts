@@ -10,7 +10,16 @@ import {
   MOCK_BLACKOUTS,
   MOCK_APPOINTMENTS,
 } from './mock-data'
-import { normalizeBusinessSettings, HOMEPAGE_BEFORE_AFTER_CATEGORY, businessSettingsHasBeforeAfterColumns, overlayBeforeAfterSettings } from '@/lib/settings'
+import {
+  normalizeBusinessSettings,
+  HOMEPAGE_BEFORE_AFTER_CATEGORY,
+  HOMEPAGE_FLEET_CATEGORY,
+  HOMEPAGE_HIGHLIGHTS_CATEGORY,
+  businessSettingsHasBeforeAfterColumns,
+  businessSettingsHasHighlightColumns,
+  overlayBeforeAfterSettings,
+  overlayHighlightSettings,
+} from '@/lib/settings'
 import { hydrateService, hydrateVehicleCategory } from '@/lib/catalog'
 import {
   Service,
@@ -128,10 +137,38 @@ export async function getGalleryItems(): Promise<GalleryItem[]> {
         return MOCK_GALLERY_ITEMS
       }
       const items = (data && data.length > 0 ? data : MOCK_GALLERY_ITEMS) as unknown as GalleryItem[]
-      return items.filter(item => item.category !== HOMEPAGE_BEFORE_AFTER_CATEGORY)
+      return items.filter(
+        item =>
+          item.category !== HOMEPAGE_BEFORE_AFTER_CATEGORY &&
+          item.category !== HOMEPAGE_FLEET_CATEGORY &&
+          item.category !== HOMEPAGE_HIGHLIGHTS_CATEGORY
+      )
     })(),
     4000,
     MOCK_GALLERY_ITEMS
+  )
+}
+
+export async function getHomepagePhotos(): Promise<GalleryItem[]> {
+  if (!isSupabaseConfigured()) return []
+
+  return withTimeout(
+    (async () => {
+      const supabase = createAdminClient()
+      const { data, error } = await supabase
+        .from('gallery_items')
+        .select('*')
+        .eq('category', HOMEPAGE_FLEET_CATEGORY)
+        .order('sort_order', { ascending: true })
+
+      if (error) {
+        console.warn('[getHomepagePhotos] Supabase error:', error.message)
+        return []
+      }
+      return (data || []) as unknown as GalleryItem[]
+    })(),
+    4000,
+    []
   )
 }
 
@@ -173,19 +210,30 @@ export async function getBusinessSettings(): Promise<BusinessSettings> {
         return normalizeBusinessSettings(MOCK_BUSINESS_SETTINGS)
       }
 
-      const settings = normalizeBusinessSettings(data as unknown as BusinessSettings)
-      if (businessSettingsHasBeforeAfterColumns(data as Record<string, unknown>)) {
-        return settings
+      let settings = normalizeBusinessSettings(data as unknown as BusinessSettings)
+      const raw = data as Record<string, unknown>
+
+      if (!businessSettingsHasHighlightColumns(raw)) {
+        const { data: highlightItem } = await supabase
+          .from('gallery_items')
+          .select('*')
+          .eq('category', HOMEPAGE_HIGHLIGHTS_CATEGORY)
+          .limit(1)
+          .maybeSingle()
+        settings = overlayHighlightSettings(settings, highlightItem as GalleryItem | null)
       }
 
-      const { data: comparisonItem } = await supabase
-        .from('gallery_items')
-        .select('*')
-        .eq('category', HOMEPAGE_BEFORE_AFTER_CATEGORY)
-        .limit(1)
-        .maybeSingle()
+      if (!businessSettingsHasBeforeAfterColumns(raw)) {
+        const { data: comparisonItem } = await supabase
+          .from('gallery_items')
+          .select('*')
+          .eq('category', HOMEPAGE_BEFORE_AFTER_CATEGORY)
+          .limit(1)
+          .maybeSingle()
+        settings = overlayBeforeAfterSettings(settings, comparisonItem as GalleryItem | null)
+      }
 
-      return overlayBeforeAfterSettings(settings, comparisonItem as GalleryItem | null)
+      return settings
     })(),
     4000,
     normalizeBusinessSettings(MOCK_BUSINESS_SETTINGS)
@@ -271,11 +319,36 @@ export async function getAppointments(filters?: {
 
       if (filters?.search) {
         query = query.or(
-          `customer_name.ilike.%${filters.search}%,customer_phone.ilike.%${filters.search}%,appointment_code.ilike.%${filters.search}%`
+          `customer_name.ilike.%${filters.search}%,customer_phone.ilike.%${filters.search}%,customer_email.ilike.%${filters.search}%,appointment_code.ilike.%${filters.search}%`
         )
       }
 
-      const { data, error } = await query
+      let { data, error } = await query
+
+      if (error && /customer_email/i.test(error.message || '') && filters?.search) {
+        query = supabase
+          .from('appointments')
+          .select(`
+          *,
+          service:services(*),
+          vehicle_category:vehicle_categories(*),
+          location_zone:location_zones(*)
+        `)
+          .order('start_time', { ascending: false })
+        if (filters?.status && filters.status !== 'all') {
+          query = query.eq('status', filters.status)
+        }
+        if (filters?.startDate) {
+          query = query.gte('start_time', `${filters.startDate}T00:00:00Z`)
+        }
+        if (filters?.endDate) {
+          query = query.lte('start_time', `${filters.endDate}T23:59:59Z`)
+        }
+        query = query.or(
+          `customer_name.ilike.%${filters.search}%,customer_phone.ilike.%${filters.search}%,appointment_code.ilike.%${filters.search}%`
+        )
+        ;({ data, error } = await query)
+      }
 
       if (error) {
         console.warn('[getAppointments] Supabase error:', error.message)

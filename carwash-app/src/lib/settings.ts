@@ -2,6 +2,15 @@ import { BusinessSchedule, BusinessSettings } from '@/types'
 import { MOCK_BUSINESS_SETTINGS } from '@/lib/supabase/mock-data'
 
 export const HOMEPAGE_BEFORE_AFTER_CATEGORY = '__homepage_before_after__'
+export const HOMEPAGE_FLEET_CATEGORY = '__homepage_fleet__'
+export const HOMEPAGE_HIGHLIGHTS_CATEGORY = '__homepage_highlights__'
+const HIGHLIGHTS_FALLBACK_IMAGE =
+  'https://images.unsplash.com/photo-1486262715619-67b85e0b08d3?auto=format&fit=crop&w=80&q=40'
+
+export interface HomepageHighlight {
+  title: string
+  body: string
+}
 
 function remapLegacyBrandName(name: string): string {
   const trimmed = name.trim()
@@ -17,10 +26,24 @@ function toNumber(value: unknown, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback
 }
 
-function toNullableNumber(value: unknown): number | null {
-  if (value === null || value === undefined || value === '') return null
-  const parsed = typeof value === 'number' ? value : Number(value)
-  return Number.isFinite(parsed) ? parsed : null
+function jobStartPaymentHighlight(title?: string | null, body?: string | null) {
+  const nextTitle = title?.trim() || MOCK_BUSINESS_SETTINGS.highlight_2_title
+  const nextBody = body?.trim() || MOCK_BUSINESS_SETTINGS.highlight_2_body
+  const stale =
+    nextTitle === 'Pay On-Site' ||
+    /when the work is done|after the work|after service|Inspect the finish/i.test(
+      `${nextTitle} ${nextBody}`
+    )
+  if (stale) {
+    return {
+      highlight_2_title: MOCK_BUSINESS_SETTINGS.highlight_2_title,
+      highlight_2_body: MOCK_BUSINESS_SETTINGS.highlight_2_body,
+    }
+  }
+  return {
+    highlight_2_title: nextTitle,
+    highlight_2_body: nextBody,
+  }
 }
 
 export function normalizeBusinessSettings(
@@ -44,8 +67,8 @@ export function normalizeBusinessSettings(
       0,
       Math.round(toNumber(source.hero_vehicles_count, MOCK_BUSINESS_SETTINGS.hero_vehicles_count))
     ),
-    hero_rating_override: toNullableNumber(source.hero_rating_override),
-    hero_review_count_override: toNullableNumber(source.hero_review_count_override),
+    hero_rating_override: null,
+    hero_review_count_override: null,
     hero_stat_3_value: source.hero_stat_3_value?.trim() || MOCK_BUSINESS_SETTINGS.hero_stat_3_value,
     hero_stat_3_label: source.hero_stat_3_label?.trim() || MOCK_BUSINESS_SETTINGS.hero_stat_3_label,
     hero_stat_4_value: source.hero_stat_4_value?.trim() || MOCK_BUSINESS_SETTINGS.hero_stat_4_value,
@@ -60,6 +83,18 @@ export function normalizeBusinessSettings(
     before_after_after_image_url:
       source.before_after_after_image_url?.trim() ||
       MOCK_BUSINESS_SETTINGS.before_after_after_image_url,
+    show_highlights:
+      source.show_highlights === undefined
+        ? MOCK_BUSINESS_SETTINGS.show_highlights
+        : Boolean(source.show_highlights),
+    highlight_1_title: source.highlight_1_title?.trim() || MOCK_BUSINESS_SETTINGS.highlight_1_title,
+    highlight_1_body: source.highlight_1_body?.trim() || MOCK_BUSINESS_SETTINGS.highlight_1_body,
+    ...jobStartPaymentHighlight(
+      source.highlight_2_title,
+      source.highlight_2_body
+    ),
+    highlight_3_title: source.highlight_3_title?.trim() || MOCK_BUSINESS_SETTINGS.highlight_3_title,
+    highlight_3_body: source.highlight_3_body?.trim() || MOCK_BUSINESS_SETTINGS.highlight_3_body,
     slot_interval_minutes: toNumber(
       source.slot_interval_minutes,
       MOCK_BUSINESS_SETTINGS.slot_interval_minutes
@@ -67,10 +102,78 @@ export function normalizeBusinessSettings(
   }
 }
 
+export function getHomepageHighlights(settings: BusinessSettings): HomepageHighlight[] {
+  if (!settings.show_highlights) return []
+  return [
+    { title: settings.highlight_1_title, body: settings.highlight_1_body },
+    { title: settings.highlight_2_title, body: settings.highlight_2_body },
+    { title: settings.highlight_3_title, body: settings.highlight_3_body },
+  ].filter(item => item.title.trim() || item.body.trim())
+}
+
 export function businessSettingsHasBeforeAfterColumns(
   raw?: Record<string, unknown> | null
 ): boolean {
   return typeof raw?.show_before_after === 'boolean'
+}
+
+export function businessSettingsHasHighlightColumns(
+  raw?: Record<string, unknown> | null
+): boolean {
+  return typeof raw?.show_highlights === 'boolean'
+}
+
+export function serializeHomepageHighlights(
+  settings: Pick<
+    BusinessSettings,
+    | 'show_highlights'
+    | 'highlight_1_title'
+    | 'highlight_1_body'
+    | 'highlight_2_title'
+    | 'highlight_2_body'
+    | 'highlight_3_title'
+    | 'highlight_3_body'
+  >
+): { title: string; category: string; image_url: string; before_image_url: string; is_active: boolean; sort_order: number } {
+  return {
+    title: 'Homepage Info Boxes',
+    category: HOMEPAGE_HIGHLIGHTS_CATEGORY,
+    image_url: HIGHLIGHTS_FALLBACK_IMAGE,
+    before_image_url: JSON.stringify({
+      show_highlights: Boolean(settings.show_highlights),
+      highlight_1_title: settings.highlight_1_title,
+      highlight_1_body: settings.highlight_1_body,
+      highlight_2_title: settings.highlight_2_title,
+      highlight_2_body: settings.highlight_2_body,
+      highlight_3_title: settings.highlight_3_title,
+      highlight_3_body: settings.highlight_3_body,
+    }),
+    is_active: Boolean(settings.show_highlights),
+    sort_order: 0,
+  }
+}
+
+export function overlayHighlightSettings(
+  settings: BusinessSettings,
+  source?: { before_image_url?: string | null; is_active?: boolean } | null
+): BusinessSettings {
+  if (!source?.before_image_url) return settings
+  try {
+    const parsed = JSON.parse(source.before_image_url) as Partial<BusinessSettings>
+    return {
+      ...settings,
+      show_highlights:
+        parsed.show_highlights === undefined ? Boolean(source.is_active) : Boolean(parsed.show_highlights),
+      highlight_1_title: parsed.highlight_1_title?.trim() || settings.highlight_1_title,
+      highlight_1_body: parsed.highlight_1_body?.trim() || settings.highlight_1_body,
+      highlight_2_title: parsed.highlight_2_title?.trim() || settings.highlight_2_title,
+      highlight_2_body: parsed.highlight_2_body?.trim() || settings.highlight_2_body,
+      highlight_3_title: parsed.highlight_3_title?.trim() || settings.highlight_3_title,
+      highlight_3_body: parsed.highlight_3_body?.trim() || settings.highlight_3_body,
+    }
+  } catch {
+    return settings
+  }
 }
 
 export function overlayBeforeAfterSettings(

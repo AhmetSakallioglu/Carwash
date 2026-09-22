@@ -37,6 +37,7 @@ export function AdminDashboardClient({ initialAppointments }: AdminDashboardClie
       return (
         a.customer_name.toLowerCase().includes(term) ||
         a.customer_phone.includes(term) ||
+        (a.customer_email || '').toLowerCase().includes(term) ||
         a.appointment_code.toLowerCase().includes(term)
       )
     })

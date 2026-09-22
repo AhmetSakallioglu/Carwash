@@ -30,7 +30,7 @@ export function Hero({ settings, googleRating }: HeroProps) {
   const metricsRef = useRef<HTMLDivElement>(null)
   const [animatedValues, setAnimatedValues] = useState([0, 0, 0, 0])
 
-  const ratingValue = googleRating ?? settings.hero_rating_override ?? 5
+  const ratingValue = googleRating ?? 5
   const stats = useMemo(
     () => [
       {
@@ -108,7 +108,7 @@ export function Hero({ settings, googleRating }: HeroProps) {
 
         <p className="text-slate-400 text-base sm:text-lg max-w-2xl mx-auto mb-10">
           {settings.business_name} brings showroom-level interior and exterior detailing to your driveway
-          across Greater Austin. Book online, we come to you, and you pay on-site when the work is done.
+          across Greater Austin. Book online, we come to you, and you pay on-site when we start the job.
         </p>
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-4">

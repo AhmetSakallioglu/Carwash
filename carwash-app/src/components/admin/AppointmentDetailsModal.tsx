@@ -117,6 +117,17 @@ export function AppointmentDetailsModal({
                   {appointment.customer_phone}
                 </a>
               </div>
+              {appointment.customer_email ? (
+                <div>
+                  <span className="text-slate-400">Email:</span>
+                  <a
+                    href={`mailto:${appointment.customer_email}`}
+                    className="text-brand-neon hover:underline ml-2 break-all"
+                  >
+                    {appointment.customer_email}
+                  </a>
+                </div>
+              ) : null}
               <div className="flex items-start gap-1">
                 <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
                 <span className="text-white leading-relaxed">{appointment.customer_address}</span>
@@ -236,7 +247,7 @@ export function AppointmentDetailsModal({
               </div>
 
               <div className="pt-3 border-t border-slate-800 flex justify-between items-center text-sm font-bold">
-                <span className="text-white">Total Amount (Pay on-site):</span>
+                <span className="text-white">Total Amount (Pay on-site at job start):</span>
                 <span className="text-brand-neon text-base">
                   {formatCurrency(appointment.total_price)}
                 </span>

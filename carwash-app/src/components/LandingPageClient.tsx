@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   Service,
   VehicleCategory,
@@ -15,7 +15,9 @@ import { Navbar } from './Navbar'
 import { Hero } from './Hero'
 import { ServicesSection } from './ServicesSection'
 import { BeforeAfterSlider } from './BeforeAfterSlider'
+import { HighlightsSection } from './HighlightsSection'
 import { GallerySection } from './GallerySection'
+import { FleetPhotosSection } from './FleetPhotosSection'
 import { ReviewsSection } from './ReviewsSection'
 import { PricingCalculator, SelectedConfiguration } from './PricingCalculator'
 import { BookingModal } from './BookingModal'
@@ -30,6 +32,7 @@ interface LandingPageClientProps {
   categories: VehicleCategory[]
   addons: Addon[]
   galleryItems: GalleryItem[]
+  homepagePhotos: GalleryItem[]
   locationZones: LocationZone[]
   settings: BusinessSettings
   schedules: BusinessSchedule[]
@@ -41,6 +44,7 @@ export function LandingPageClient({
   categories,
   addons,
   galleryItems,
+  homepagePhotos = [],
   locationZones,
   settings,
   schedules,
@@ -57,6 +61,32 @@ export function LandingPageClient({
 
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [modalConfig, setModalConfig] = useState<SelectedConfiguration | null>(null)
+  const [liveGoogle, setLiveGoogle] = useState(googleReviews)
+
+  useEffect(() => {
+    setLiveGoogle(googleReviews)
+  }, [googleReviews])
+
+  useEffect(() => {
+    let cancelled = false
+
+    const load = async () => {
+      try {
+        const response = await fetch('/api/google-reviews', { cache: 'no-store' })
+        const data = (await response.json()) as GoogleReviewsResponse
+        if (!cancelled && data) setLiveGoogle(data)
+      } catch {
+        // Keep the server-rendered reviews if a live refresh fails.
+      }
+    }
+
+    load()
+    const timer = window.setInterval(load, 2 * 60 * 1000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [])
 
   const handleToggleAddon = (addonId: string) => {
     setSelectedAddonIds(prev =>
@@ -123,7 +153,8 @@ export function LandingPageClient({
       <Navbar onOpenBooking={handleNavBookClick} settings={settings} />
 
       <main>
-        <Hero settings={settings} googleRating={googleReviews.rating} />
+        <Hero settings={settings} googleRating={liveGoogle.rating} />
+        <HighlightsSection settings={settings} />
         <ServicesSection
           services={services}
           categories={categories}
@@ -137,8 +168,9 @@ export function LandingPageClient({
             afterImageUrl={settings.before_after_after_image_url}
           />
         )}
+        <FleetPhotosSection items={homepagePhotos} />
         <GallerySection items={galleryItems} businessName={settings.business_name} />
-        <ReviewsSection settings={settings} google={googleReviews} />
+        <ReviewsSection settings={settings} google={liveGoogle} />
         <PricingCalculator
           services={services}
           categories={categories}

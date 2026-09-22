@@ -9,33 +9,18 @@ import {
   MOCK_APPOINTMENTS,
   MOCK_VEHICLE_CATEGORIES,
 } from '@/lib/supabase/mock-data'
-import { matchLocationZone } from '@/lib/utils'
+import { matchLocationZone, clockTimeToMinutes, closingMinutesAfterOpen, getZonedDateParts, buildBusinessIso, addCalendarDays, formatDurationMinutes } from '@/lib/utils'
 import { LocationZone, Service, SlotsApiResponse, TimeSlot, VehicleCategory } from '@/types'
 import { getPackageSizeRate, hydrateService, hydrateVehicleCategory } from '@/lib/catalog'
 
-// Helper: parse "HH:mm:ss" or "HH:mm" into minutes from midnight
-function timeToMinutes(t: string): number {
-  const [h, m] = t.split(':').map(Number)
-  return h * 60 + m
-}
-
-// Helper: format minutes from midnight to "hh:mm AM/PM"
 function minutesTo12Hour(minutes: number): string {
-  const hours24 = Math.floor(minutes / 60)
-  const mins = minutes % 60
+  const normalized = ((minutes % (24 * 60)) + 24 * 60) % (24 * 60)
+  const hours24 = Math.floor(normalized / 60)
+  const mins = normalized % 60
   const period = hours24 >= 12 ? 'PM' : 'AM'
   const hours12 = hours24 % 12 || 12
   const minsStr = mins.toString().padStart(2, '0')
   return `${hours12.toString().padStart(2, '0')}:${minsStr} ${period}`
-}
-
-// Helper: convert "YYYY-MM-DD" + minutes to ISO string in Central Time (-05:00 / -06:00)
-function buildCentralIso(dateStr: string, minutes: number): string {
-  const hours = Math.floor(minutes / 60).toString().padStart(2, '0')
-  const mins = (minutes % 60).toString().padStart(2, '0')
-  // Central Daylight Time is UTC-5, Central Standard Time is UTC-6
-  // Defaulting to -05:00 for Austin CDT
-  return `${dateStr}T${hours}:${mins}:00-05:00`
 }
 
 export async function GET(request: NextRequest) {
@@ -160,14 +145,14 @@ export async function GET(request: NextRequest) {
         }
 
         // 6. Fetch Blackout Dates
-        const startOfDay = `${dateStr}T00:00:00.000Z`
-        const endOfDay = `${dateStr}T23:59:59.999Z`
+        const dayStart = `${dateStr}T00:00:00-06:00`
+        const dayEnd = `${addCalendarDays(dateStr, 1)}T06:00:00-05:00`
 
         const { data: blackouts } = await supabase
           .from('blackout_dates')
           .select('*')
-          .lte('start_datetime', endOfDay)
-          .gte('end_datetime', startOfDay)
+          .lte('start_datetime', dayEnd)
+          .gte('end_datetime', dayStart)
 
         if (blackouts) {
           blackoutList = blackouts
@@ -178,16 +163,18 @@ export async function GET(request: NextRequest) {
           .from('appointments')
           .select('start_time, end_time')
           .neq('status', 'cancelled')
-          .gte('start_time', `${dateStr}T00:00:00-06:00`)
-          .lte('start_time', `${dateStr}T23:59:59-05:00`)
+          .gte('start_time', dayStart)
+          .lt('start_time', dayEnd)
 
         if (appointments) {
           appointments.forEach(apt => {
-            const start = new Date(apt.start_time)
-            const end = new Date(apt.end_time)
-            const startMins = start.getUTCHours() * 60 + start.getUTCMinutes() - 300 // Approx CT offset
-            const duration = Math.round((end.getTime() - start.getTime()) / 60000)
-            bookedRanges.push({ start: startMins, end: startMins + duration })
+            const startParts = getZonedDateParts(new Date(apt.start_time))
+            const endParts = getZonedDateParts(new Date(apt.end_time))
+            if (startParts.dateStr !== dateStr && endParts.dateStr !== dateStr) return
+            let startMins = startParts.dateStr === dateStr ? startParts.minutes : 0
+            let endMins = endParts.dateStr === dateStr ? endParts.minutes : 24 * 60
+            if (endMins <= startMins) endMins += 24 * 60
+            bookedRanges.push({ start: startMins, end: endMins })
           })
         }
       } catch (err) {
@@ -266,43 +253,66 @@ export async function GET(request: NextRequest) {
       })
     }
 
-    const openMinutes = timeToMinutes(openTimeStr)
-    const closeMinutes = timeToMinutes(closeTimeStr)
+    const openMinutes = clockTimeToMinutes(openTimeStr)
+    const closeMinutes = closingMinutesAfterOpen(openMinutes, closeTimeStr)
+    const chicagoNow = getZonedDateParts()
+    const isToday = chicagoNow.dateStr === dateStr
+    const currentMinsToday = chicagoNow.minutes
 
-    // Generate Slot Intervals
+    if (totalDuration > closeMinutes - openMinutes) {
+      return NextResponse.json<SlotsApiResponse>({
+        success: true,
+        date: dateStr,
+        isOpen: true,
+        message: `This service needs ${formatDurationMinutes(totalDuration)}, which is longer than hours on this date. Please pick another package or day.`,
+        totalDurationMinutes: totalDuration,
+        travelTimeMinutes,
+        slots: [],
+      })
+    }
+
     const slots: TimeSlot[] = []
-    const now = new Date()
-    const isToday = targetDate.toDateString() === now.toDateString()
-    const currentMinsToday = now.getHours() * 60 + now.getMinutes()
 
     for (let slotStart = openMinutes; slotStart + totalDuration <= closeMinutes; slotStart += slotInterval) {
       const slotEnd = slotStart + totalDuration
 
-      // If today, filter out times that have already passed (add 30 min buffer)
       if (isToday && slotStart <= currentMinsToday + 30) {
         continue
       }
 
-      // Check collision with existing bookings
-      const hasCollision = bookedRanges.some(booking => {
-        return slotStart < booking.end && slotEnd > booking.start
-      })
+      const hasCollision = bookedRanges.some(booking => slotStart < booking.end && slotEnd > booking.start)
+      if (hasCollision) continue
 
-      if (!hasCollision) {
-        const timeLabel = minutesTo12Hour(slotStart)
-        slots.push({
-          time: timeLabel,
-          startIso: buildCentralIso(dateStr, slotStart),
-          endIso: buildCentralIso(dateStr, slotEnd),
-          available: true,
-        })
-      }
+      const startIso = buildBusinessIso(dateStr, slotStart)
+      const endIso = buildBusinessIso(dateStr, slotEnd)
+      const startMs = Date.parse(startIso)
+      const endMs = Date.parse(endIso)
+      const inBlackout = blackoutList.some(blackout => {
+        if (blackout.is_full_day) return true
+        const blackoutStart = Date.parse(blackout.start_datetime)
+        const blackoutEnd = Date.parse(blackout.end_datetime)
+        if (!Number.isFinite(blackoutStart) || !Number.isFinite(blackoutEnd)) return false
+        return startMs < blackoutEnd && endMs > blackoutStart
+      })
+      if (inBlackout) continue
+
+      slots.push({
+        time: minutesTo12Hour(slotStart),
+        startIso,
+        endIso,
+        available: true,
+      })
     }
+
+    const emptyMessage = isToday
+      ? 'No remaining start times today. Please pick another day.'
+      : 'No available time slots remaining for this date. Please select another day.'
 
     return NextResponse.json<SlotsApiResponse>({
       success: true,
       date: dateStr,
       isOpen: true,
+      message: slots.length === 0 ? emptyMessage : undefined,
       totalDurationMinutes: totalDuration,
       travelTimeMinutes,
       slots,

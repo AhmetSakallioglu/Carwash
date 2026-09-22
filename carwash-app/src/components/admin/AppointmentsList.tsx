@@ -187,6 +187,9 @@ export function AppointmentsList({
                       {apt.customer_name}
                     </div>
                     <div className="text-slate-400 text-[11px]">{apt.customer_phone}</div>
+                    {apt.customer_email ? (
+                      <div className="text-slate-500 text-[11px] truncate">{apt.customer_email}</div>
+                    ) : null}
                   </div>
                   {getStatusBadge(apt.status)}
                 </div>
@@ -282,6 +285,9 @@ export function AppointmentsList({
                     <td className="px-5 py-4">
                       <div className="font-semibold text-white">{apt.customer_name}</div>
                       <div className="text-slate-400 text-[11px]">{apt.customer_phone}</div>
+                    {apt.customer_email ? (
+                      <div className="text-slate-500 text-[11px] truncate">{apt.customer_email}</div>
+                    ) : null}
                     </td>
                     <td className="px-5 py-4">
                       <div className="text-white font-medium">

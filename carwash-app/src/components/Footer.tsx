@@ -75,7 +75,7 @@ export function Footer({ settings, schedules = [] }: FooterProps) {
             Austin and Travis County, without a shop visit.
           </p>
           <div className="text-xs text-brand-neon font-medium">
-            Pay On-Site — No Upfront Booking Fees
+            Pay On-Site at Job Start — No Online Payment
           </div>
         </div>
 

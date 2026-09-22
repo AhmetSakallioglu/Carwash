@@ -296,10 +296,13 @@ function buildEventDescription(payload: CalendarEventPayload, location: string):
     '',
     `Customer: ${appointment.customer_name}`,
     `Phone: ${appointment.customer_phone}`,
+    appointment.customer_email ? `Email: ${appointment.customer_email}` : null,
     `Vehicle: ${appointment.vehicle_details}`,
     `Travel fee: ${formatCurrency(appointment.travel_fee || 0)} (${appointment.travel_time_minutes || 0}m buffer)`,
-    `Total: ${formatCurrency(appointment.total_price)} (pay on-site)`,
-  ].join('\n')
+    `Total: ${formatCurrency(appointment.total_price)} (pay on-site at job start)`,
+  ]
+    .filter((line): line is string => line !== null)
+    .join('\n')
 }
 
 export interface CalendarEventPayload {
@@ -307,6 +310,7 @@ export interface CalendarEventPayload {
     appointment_code: string
     customer_name: string
     customer_phone: string
+    customer_email?: string | null
     customer_address: string
     vehicle_details: string
     total_price: number

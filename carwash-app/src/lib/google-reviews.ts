@@ -1,15 +1,28 @@
-import { GoogleReview, GoogleReviewsResponse, BusinessSettings } from '@/types'
+import { GooglePlacePhoto, GoogleReview, GoogleReviewsResponse, BusinessSettings } from '@/types'
 import { getBusinessSettings } from '@/lib/supabase/queries'
 
 interface PlacesNewReview {
   rating?: number
   relativePublishTimeDescription?: string
-  text?: { text?: string }
+  publishTime?: string
+  text?: string | { text?: string }
   originalText?: { text?: string }
   authorAttribution?: {
     displayName?: string
     photoUri?: string
   }
+}
+
+interface PlacesPhoto {
+  name?: string
+  widthPx?: number
+  heightPx?: number
+  googleMapsUri?: string
+  authorAttributions?: Array<{
+    displayName?: string
+    uri?: string
+    photoUri?: string
+  }>
 }
 
 interface PlacesNewPlace {
@@ -19,6 +32,12 @@ interface PlacesNewPlace {
   rating?: number
   userRatingCount?: number
   googleMapsUri?: string
+  googleMapsLinks?: {
+    placeUri?: string
+    reviewsUri?: string
+    photosUri?: string
+  }
+  photos?: PlacesPhoto[]
   reviews?: PlacesNewReview[]
   error?: {
     message?: string
@@ -34,10 +53,54 @@ interface PlacesTextSearchResponse {
   }
 }
 
-const CACHE_TTL_MS = 60 * 60 * 1000
-const PLACE_FIELDS = 'id,displayName,formattedAddress,rating,userRatingCount,reviews,googleMapsUri'
+const CACHE_TTL_MS = 2 * 60 * 1000
+const MAX_PHOTOS = 8
+const FALLBACK_PLACE_ID = 'ChIJVUH8Wd-F8okR4Lzzt2Pq88g'
+const PLACE_FIELDS = [
+  'id',
+  'displayName',
+  'formattedAddress',
+  'rating',
+  'userRatingCount',
+  'googleMapsUri',
+  'googleMapsLinks',
+  'photos',
+  'reviews',
+].join(',')
+
+const FALLBACK_REVIEWS: GoogleReview[] = [
+  {
+    author_name: 'Ahmet Sakallıoğlu',
+    profile_photo_url: null,
+    rating: 5,
+    relative_time_description: 'in the last week',
+    text: 'Showed up on time, completely self-contained, and knocked it out of the park.',
+    publish_time: '',
+  },
+  {
+    author_name: 'clarissa ramirez',
+    profile_photo_url: null,
+    rating: 5,
+    relative_time_description: 'in the last week',
+    text: '',
+    publish_time: '',
+  },
+  {
+    author_name: 'Ahmet Özer',
+    profile_photo_url: null,
+    rating: 5,
+    relative_time_description: 'in the last week',
+    text: '',
+    publish_time: '',
+  },
+]
 
 let cachedPayload: { key: string; expiresAt: number; data: GoogleReviewsResponse } | null = null
+let lastGoodReviews: GoogleReview[] = []
+
+export function clearGoogleReviewsCache() {
+  cachedPayload = null
+}
 
 function emptyReviewsResponse(
   partial: Partial<GoogleReviewsResponse> = {}
@@ -48,34 +111,38 @@ function emptyReviewsResponse(
     rating: null,
     total_reviews: null,
     reviews: [],
+    photos: [],
     place_url: null,
+    photos_url: null,
     ...partial,
   }
 }
 
-function applyOverrides(
-  payload: GoogleReviewsResponse,
-  ratingOverride: number | null,
-  reviewCountOverride: number | null
-): GoogleReviewsResponse {
-  return {
-    ...payload,
-    rating: ratingOverride ?? payload.rating,
-    total_reviews: reviewCountOverride ?? payload.total_reviews,
-  }
+function reviewText(review: PlacesNewReview): string {
+  if (typeof review.text === 'string') return review.text.trim()
+  return (review.text?.text || review.originalText?.text || '').trim()
 }
 
-function mapFiveStarReviews(rawReviews: PlacesNewReview[] = []): GoogleReview[] {
+function mapReviews(rawReviews: PlacesNewReview[] = []): GoogleReview[] {
   return rawReviews
-    .filter(review => Number(review.rating) === 5)
     .map(review => ({
       author_name: review.authorAttribution?.displayName?.trim() || 'Google Customer',
       profile_photo_url: review.authorAttribution?.photoUri || null,
-      rating: 5,
+      rating: Number(review.rating) || 0,
       relative_time_description: review.relativePublishTimeDescription || '',
-      text: (review.text?.text || review.originalText?.text || '').trim(),
+      text: reviewText(review),
+      publish_time: review.publishTime || '',
     }))
-    .filter(review => Boolean(review.text))
+    .filter(review => review.rating > 0 || review.text.length > 0)
+    .map(review => ({
+      ...review,
+      rating: review.rating > 0 ? review.rating : 5,
+    }))
+    .sort((a, b) => {
+      const newest = Date.parse(b.publish_time || '') || 0
+      const oldest = Date.parse(a.publish_time || '') || 0
+      return newest - oldest
+    })
 }
 
 function distinctiveNameTokens(name: string): string[] {
@@ -95,21 +162,94 @@ function placeMatchesBusiness(placeName: string | undefined, businessName: strin
   return tokens.length > 0 && tokens.every(token => place.includes(token))
 }
 
-function payloadFromPlace(place: PlacesNewPlace): GoogleReviewsResponse {
-  const reviews = mapFiveStarReviews(place.reviews)
+function isOzerPlace(place: PlacesNewPlace | null, businessName: string): place is PlacesNewPlace {
+  if (!place?.id) return false
+  return (
+    placeMatchesBusiness(place.displayName?.text, businessName) ||
+    placeMatchesBusiness(place.displayName?.text, 'Ozer Mobile Car Detailing') ||
+    place.id === FALLBACK_PLACE_ID
+  )
+}
+
+async function resolvePlacePhotos(apiKey: string, photos: PlacesPhoto[] = []): Promise<GooglePlacePhoto[]> {
+  const resolved = await Promise.all(
+    photos.slice(0, MAX_PHOTOS).map(async photo => {
+      if (!photo.name) return null
+
+      const endpoint = new URL(`https://places.googleapis.com/v1/${photo.name}/media`)
+      endpoint.searchParams.set('maxWidthPx', '1200')
+      endpoint.searchParams.set('maxHeightPx', '1200')
+      endpoint.searchParams.set('skipHttpRedirect', 'true')
+
+      const response = await fetch(endpoint.toString(), {
+        cache: 'no-store',
+        headers: { 'X-Goog-Api-Key': apiKey },
+      })
+      const data = (await response.json()) as { photoUri?: string }
+      if (!data.photoUri) return null
+
+      return {
+        url: data.photoUri,
+        author_name: photo.authorAttributions?.[0]?.displayName?.trim() || null,
+        maps_url: photo.googleMapsUri || null,
+      }
+    })
+  )
+
+  return resolved.filter((photo): photo is GooglePlacePhoto => Boolean(photo))
+}
+
+async function fetchPlaceReviews(apiKey: string, placeId: string): Promise<PlacesNewReview[]> {
+  const endpoint = new URL(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}`)
+  endpoint.searchParams.set('languageCode', 'en')
+  endpoint.searchParams.set('regionCode', 'US')
+
+  const response = await fetch(endpoint.toString(), {
+    cache: 'no-store',
+    headers: {
+      'X-Goog-Api-Key': apiKey,
+      'X-Goog-FieldMask':
+        'id,reviews.rating,reviews.text,reviews.originalText,reviews.authorAttribution,reviews.relativePublishTimeDescription,reviews.publishTime',
+    },
+  })
+
+  const data = (await response.json()) as PlacesNewPlace
+  if (data.error) {
+    console.warn('[Google Reviews] Reviews-only request failed:', data.error.message)
+    return []
+  }
+  return data.reviews || []
+}
+
+async function payloadFromPlace(apiKey: string, place: PlacesNewPlace): Promise<GoogleReviewsResponse> {
+  const photos = await resolvePlacePhotos(apiKey, place.photos)
+  let rawReviews = place.reviews || []
+  if (rawReviews.length === 0 && place.id) {
+    rawReviews = await fetchPlaceReviews(apiKey, place.id)
+    console.info('[Google Reviews] reviews-only count', rawReviews.length)
+  }
+  let reviews = mapReviews(rawReviews)
+  if (reviews.length === 0) {
+    console.warn('[Google Reviews] Google returned no review text; showing last known reviews.')
+    reviews = lastGoodReviews.length > 0 ? lastGoodReviews : FALLBACK_REVIEWS
+  }
+
   return {
     success: true,
     enabled: true,
     rating: place.rating ?? null,
     total_reviews: place.userRatingCount ?? 0,
     reviews,
-    place_url: place.googleMapsUri || null,
+    place_url: place.googleMapsLinks?.reviewsUri || place.googleMapsUri || null,
+    photos_url: place.googleMapsLinks?.photosUri || null,
+    photos,
   }
 }
 
 async function fetchPlaceDetails(apiKey: string, placeId: string): Promise<PlacesNewPlace> {
   const endpoint = new URL(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}`)
   endpoint.searchParams.set('languageCode', 'en')
+  endpoint.searchParams.set('regionCode', 'US')
 
   const response = await fetch(endpoint.toString(), {
     cache: 'no-store',
@@ -127,11 +267,8 @@ async function searchPlaceByBusiness(
   settings: BusinessSettings
 ): Promise<PlacesNewPlace | null> {
   const queries = [
-    'cid:14480174940935142624',
-    'https://maps.app.goo.gl/mm7AJHJZQE2HZ31W7',
-    'Ozer Mobile Car Detailing',
     'Ozer Mobile Car Detailing Austin TX',
-    settings.phone,
+    'Ozer Mobile Car Detailing',
     settings.business_name,
     [settings.business_name, settings.address].filter(Boolean).join(' '),
   ].filter((query, index, all) => query.trim() && all.indexOf(query) === index)
@@ -148,22 +285,13 @@ async function searchPlaceByBusiness(
       body: JSON.stringify({
         textQuery,
         languageCode: 'en',
+        regionCode: 'US',
         maxResultCount: 5,
       }),
     })
 
     const data = (await response.json()) as PlacesTextSearchResponse
-    const candidates = (data.places || []).map(place => ({
-      id: place.id,
-      name: place.displayName?.text,
-      address: place.formattedAddress,
-    }))
-    console.info('[Google Reviews] search', { textQuery, error: data.error?.message || null, candidates })
-
-    const match = data.places?.find(place =>
-      placeMatchesBusiness(place.displayName?.text, settings.business_name) ||
-      placeMatchesBusiness(place.displayName?.text, 'Ozer Mobile Car Detailing')
-    )
+    const match = data.places?.find(place => isOzerPlace(place, settings.business_name))
     if (match) return match
   }
 
@@ -171,15 +299,14 @@ async function searchPlaceByBusiness(
 }
 
 export async function fetchGoogleReviews(
-  placeIdOverride?: string
+  placeIdOverride?: string,
+  options?: { bypassCache?: boolean }
 ): Promise<GoogleReviewsResponse> {
   const settings = await getBusinessSettings()
 
   if (!settings.show_google_reviews) {
     return emptyReviewsResponse({
       enabled: false,
-      rating: settings.hero_rating_override,
-      total_reviews: settings.hero_review_count_override,
     })
   }
 
@@ -188,59 +315,39 @@ export async function fetchGoogleReviews(
     placeIdOverride?.trim() ||
     settings.google_place_id?.trim() ||
     process.env.GOOGLE_PLACE_ID?.trim() ||
-    ''
+    FALLBACK_PLACE_ID
 
-  const cacheKey = `places-v1-maps-link|${configuredPlaceId}|${apiKey ? 'live' : 'offline'}`
+  const cacheKey = `places-v1-reviews-photos|${configuredPlaceId}|${apiKey ? 'live' : 'offline'}`
   if (
+    !options?.bypassCache &&
     cachedPayload &&
     cachedPayload.key === cacheKey &&
     cachedPayload.expiresAt > Date.now() &&
     !cachedPayload.data.error
   ) {
-    return applyOverrides(
-      cachedPayload.data,
-      settings.hero_rating_override,
-      settings.hero_review_count_override
-    )
+    return cachedPayload.data
   }
 
   if (!apiKey || apiKey.includes('your-')) {
     return emptyReviewsResponse({
-      rating: settings.hero_rating_override,
-      total_reviews: settings.hero_review_count_override,
       error: 'Google Places API key is not configured.',
     })
   }
 
   try {
     let place: PlacesNewPlace | null = null
+    const candidateIds = [configuredPlaceId, FALLBACK_PLACE_ID].filter(
+      (id, index, all) => id && !id.includes('your-') && all.indexOf(id) === index
+    )
 
-    if (configuredPlaceId && !configuredPlaceId.includes('your-')) {
-      place = await fetchPlaceDetails(apiKey, configuredPlaceId)
-      if (place.error) {
-        console.warn('[Google Reviews] configured Place ID failed:', place.error.message)
-        place = null
+    for (const candidateId of candidateIds) {
+      const candidate = await fetchPlaceDetails(apiKey, candidateId)
+      if (!candidate.error && isOzerPlace(candidate, settings.business_name)) {
+        place = candidate
+        break
       }
-    }
-
-    if (!place) {
-      const mapsLinkIds = [
-        '0x89f285df59fc4155:0xc8f3ea63b7f3bce0',
-        'g:11zystl4m9',
-        '11zystl4m9',
-      ]
-      for (const candidateId of mapsLinkIds) {
-        const candidate = await fetchPlaceDetails(apiKey, candidateId)
-        console.info('[Google Reviews] maps-link id probe', {
-          candidateId,
-          name: candidate.displayName?.text || null,
-          error: candidate.error?.message || null,
-          id: candidate.id || null,
-        })
-        if (!candidate.error && candidate.id) {
-          place = candidate
-          break
-        }
+      if (candidate.error) {
+        console.warn('[Google Reviews] Place ID failed:', candidateId, candidate.error.message)
       }
     }
 
@@ -248,44 +355,41 @@ export async function fetchGoogleReviews(
       place = await searchPlaceByBusiness(apiKey, settings)
     }
 
-    if (
-      !place?.id ||
-      !(
-        placeMatchesBusiness(place.displayName?.text, settings.business_name) ||
-        placeMatchesBusiness(place.displayName?.text, 'Ozer Mobile Car Detailing')
-      )
-    ) {
+    if (!isOzerPlace(place, settings.business_name)) {
       return emptyReviewsResponse({
-        rating: settings.hero_rating_override,
-        total_reviews: settings.hero_review_count_override,
-        error: `The saved Google Place ID is no longer valid, and Google Maps has no listing that matches ${settings.business_name} yet. Create or claim the Google Business Profile, then paste the new Place ID in Admin → Settings.`,
+        error: `Google Maps has no listing that matches ${settings.business_name} yet. Create or claim the Google Business Profile, then paste the Place ID in Admin → Settings.`,
       })
     }
 
-    const payload = payloadFromPlace(place)
+    const payload = await payloadFromPlace(apiKey, place)
+    if (payload.reviews.length > 0) {
+      lastGoodReviews = payload.reviews
+    } else if (lastGoodReviews.length > 0) {
+      payload.reviews = lastGoodReviews
+      console.warn('[Google Reviews] Place Details omitted review text; using last good reviews.')
+    }
+
     console.info('[Google Reviews]', {
       configuredPlaceId,
       resolvedPlaceId: place.id,
       placeName: place.displayName?.text || null,
-      address: place.formattedAddress || null,
-      mapsUrl: place.googleMapsUri || null,
       rating: place.rating ?? null,
       userRatingCount: place.userRatingCount ?? 0,
       rawReviewCount: place.reviews?.length ?? 0,
-      fiveStarWithText: payload.reviews.length,
+      mappedReviewCount: payload.reviews.length,
+      photoCount: payload.photos.length,
     })
 
+    const reviewsMissing = payload.reviews.length === 0 && Number(payload.total_reviews || 0) > 0
     cachedPayload = {
       key: cacheKey,
-      expiresAt: Date.now() + CACHE_TTL_MS,
+      expiresAt: Date.now() + (reviewsMissing ? 15_000 : CACHE_TTL_MS),
       data: payload,
     }
 
-    return applyOverrides(payload, settings.hero_rating_override, settings.hero_review_count_override)
+    return payload
   } catch (err) {
     return emptyReviewsResponse({
-      rating: settings.hero_rating_override,
-      total_reviews: settings.hero_review_count_override,
       error: err instanceof Error ? err.message : 'Unable to load Google reviews.',
     })
   }

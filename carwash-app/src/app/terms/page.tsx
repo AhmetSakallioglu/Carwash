@@ -106,8 +106,8 @@ export default async function TermsOfServicePage() {
                 Payment
               </h2>
               <p>
-                No upfront payment is required to book. Payment is due on-site after the
-                service is completed, unless we agree otherwise. We accept common on-site
+                No online payment is required to book. Payment is collected on-site when we
+                start the job, unless we agree otherwise. We accept common on-site
                 payment methods as offered at the time of service.
               </p>
             </section>

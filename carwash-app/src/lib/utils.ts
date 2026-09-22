@@ -5,6 +5,81 @@
 
 export const BUSINESS_TIMEZONE = process.env.BUSINESS_TIMEZONE || 'America/Chicago'
 
+export function getZonedDateParts(date = new Date(), timeZone = BUSINESS_TIMEZONE) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date)
+  const read = (type: string) => parts.find(part => part.type === type)?.value || '0'
+  const year = Number(read('year'))
+  const month = Number(read('month'))
+  const day = Number(read('day'))
+  const hour = Number(read('hour'))
+  const minute = Number(read('minute'))
+  return {
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    dateStr: `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+    minutes: hour * 60 + minute,
+  }
+}
+
+export function clockTimeToMinutes(time: string): number {
+  const [hoursRaw, minutesRaw] = String(time || '00:00').split(':')
+  const hours = Number(hoursRaw)
+  const minutes = Number(minutesRaw)
+  if (hours === 24) return 24 * 60
+  return (Number.isFinite(hours) ? hours : 0) * 60 + (Number.isFinite(minutes) ? minutes : 0)
+}
+
+export function closingMinutesAfterOpen(openMinutes: number, closeTime: string): number {
+  let closeMinutes = clockTimeToMinutes(closeTime)
+  // 12:00 AM (00:00) after a morning open means midnight at the end of the day, not the start.
+  if (closeMinutes <= openMinutes) closeMinutes += 24 * 60
+  return closeMinutes
+}
+
+export function addCalendarDays(dateStr: string, days: number): string {
+  const [year, month, day] = dateStr.split('-').map(Number)
+  const utc = new Date(Date.UTC(year, month - 1, day + days))
+  return utc.toISOString().slice(0, 10)
+}
+
+export function getTimeZoneOffsetIso(date: Date, timeZone = BUSINESS_TIMEZONE): string {
+  const name =
+    new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      timeZoneName: 'longOffset',
+    })
+      .formatToParts(date)
+      .find(part => part.type === 'timeZoneName')?.value || 'GMT-05:00'
+  const match = name.match(/GMT([+-])(\d{1,2})(?::?(\d{2}))?/)
+  if (!match) return '-05:00'
+  return `${match[1]}${match[2].padStart(2, '0')}:${(match[3] || '00').padStart(2, '0')}`
+}
+
+export function buildBusinessIso(
+  dateStr: string,
+  minutesFromMidnight: number,
+  timeZone = BUSINESS_TIMEZONE
+): string {
+  const extraDays = Math.floor(minutesFromMidnight / (24 * 60))
+  const minutes = ((minutesFromMidnight % (24 * 60)) + 24 * 60) % (24 * 60)
+  const wallDate = addCalendarDays(dateStr, extraDays)
+  const hours = String(Math.floor(minutes / 60)).padStart(2, '0')
+  const mins = String(minutes % 60).padStart(2, '0')
+  const probe = new Date(`${wallDate}T${hours}:${mins}:00-05:00`)
+  return `${wallDate}T${hours}:${mins}:00${getTimeZoneOffsetIso(probe, timeZone)}`
+}
+
 /**
  * Format raw string into standard US Phone Number format: (XXX) XXX-XXXX
  */
@@ -39,6 +114,15 @@ export function isValidUSPhone(input: string): boolean {
   if (digits.length === 11 && digits.startsWith('1')) return true
   return false
 }
+
+export function isValidEmail(input: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.trim())
+}
+
+/** Card is not charged at booking. Fee is collected on-site when the job starts. */
+export const PAY_ON_SITE_LABEL = 'Pay on-site at job start'
+export const PAY_ON_SITE_DETAIL =
+  'No online payment. We collect the fee on-site when we start the job.'
 
 /**
  * Format currency amount into USD format ($XX.XX)

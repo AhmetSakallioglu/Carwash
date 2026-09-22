@@ -72,6 +72,13 @@ export async function PUT(request: NextRequest) {
       ...(body.before_after_after_image_url !== undefined && {
         before_after_after_image_url: body.before_after_after_image_url,
       }),
+      ...(body.show_highlights !== undefined && { show_highlights: Boolean(body.show_highlights) }),
+      ...(body.highlight_1_title !== undefined && { highlight_1_title: body.highlight_1_title }),
+      ...(body.highlight_1_body !== undefined && { highlight_1_body: body.highlight_1_body }),
+      ...(body.highlight_2_title !== undefined && { highlight_2_title: body.highlight_2_title }),
+      ...(body.highlight_2_body !== undefined && { highlight_2_body: body.highlight_2_body }),
+      ...(body.highlight_3_title !== undefined && { highlight_3_title: body.highlight_3_title }),
+      ...(body.highlight_3_body !== undefined && { highlight_3_body: body.highlight_3_body }),
       updated_at: new Date().toISOString(),
     }
 

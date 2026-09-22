@@ -203,6 +203,13 @@ export interface Database {
           show_before_after: boolean
           before_after_before_image_url: string
           before_after_after_image_url: string
+          show_highlights: boolean
+          highlight_1_title: string
+          highlight_1_body: string
+          highlight_2_title: string
+          highlight_2_body: string
+          highlight_3_title: string
+          highlight_3_body: string
           created_at: string
           updated_at: string
         }
@@ -227,6 +234,13 @@ export interface Database {
           show_before_after?: boolean
           before_after_before_image_url?: string
           before_after_after_image_url?: string
+          show_highlights?: boolean
+          highlight_1_title?: string
+          highlight_1_body?: string
+          highlight_2_title?: string
+          highlight_2_body?: string
+          highlight_3_title?: string
+          highlight_3_body?: string
           created_at?: string
           updated_at?: string
         }
@@ -251,6 +265,13 @@ export interface Database {
           show_before_after?: boolean
           before_after_before_image_url?: string
           before_after_after_image_url?: string
+          show_highlights?: boolean
+          highlight_1_title?: string
+          highlight_1_body?: string
+          highlight_2_title?: string
+          highlight_2_body?: string
+          highlight_3_title?: string
+          highlight_3_body?: string
           created_at?: string
           updated_at?: string
         }
@@ -313,6 +334,7 @@ export interface Database {
           appointment_code: string
           customer_name: string
           customer_phone: string
+          customer_email: string
           customer_address: string
           vehicle_details: string
           service_id: string
@@ -335,6 +357,7 @@ export interface Database {
           appointment_code: string
           customer_name: string
           customer_phone: string
+          customer_email?: string
           customer_address: string
           vehicle_details: string
           service_id: string
@@ -357,6 +380,7 @@ export interface Database {
           appointment_code?: string
           customer_name?: string
           customer_phone?: string
+          customer_email?: string
           customer_address?: string
           vehicle_details?: string
           service_id?: string

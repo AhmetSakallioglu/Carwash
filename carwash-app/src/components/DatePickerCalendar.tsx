@@ -12,6 +12,14 @@ export function toISODate(date: Date): string {
   return `${y}-${m}-${d}`
 }
 
+export function defaultBookingDate(now = new Date()): string {
+  const date = new Date(now)
+  if (date.getHours() >= 17) {
+    date.setDate(date.getDate() + 1)
+  }
+  return toISODate(date)
+}
+
 export function parseISODate(value: string): Date {
   const [y, m, d] = value.split('-').map(Number)
   return new Date(y, (m || 1) - 1, d || 1)

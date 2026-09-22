@@ -102,7 +102,7 @@ export async function sendBookingConfirmedSMS(
     `Total: ${formatCurrency(Number(context.totalPrice))}${travelFeeLabel}.`,
     durationInfo.trim(),
     savingsInfo.trim(),
-    `Location: ${context.customerAddress}. Pay on-site. Questions? Call/text ${contactPhone(context)}.`,
+    `Location: ${context.customerAddress}. Pay on-site when we start the job. Questions? Call/text ${contactPhone(context)}.`,
   ]
     .filter(Boolean)
     .join(' ')

@@ -74,7 +74,7 @@ export function parseAustinAddress(address: string): {
 }
 
 export function buildSeoDescription(settings: BusinessSettings): string {
-  return `${settings.business_name} is a mobile auto detailing and car wash service in Austin, TX. We come to your home or office in Greater Austin — Downtown, South Austin, The Domain, West Lake Hills, Round Rock, Cedar Park, Lakeway, and Georgetown. Book online and pay on-site. ${settings.phone}`
+  return `${settings.business_name} is a mobile auto detailing and car wash service in Austin, TX. We come to your home or office in Greater Austin — Downtown, South Austin, The Domain, West Lake Hills, Round Rock, Cedar Park, Lakeway, and Georgetown. Book online and pay on-site when we start the job. ${settings.phone}`
 }
 
 export function buildRootMetadata(): Metadata {

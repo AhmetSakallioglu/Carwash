@@ -6,6 +6,7 @@ import { Appointment, LocationZone, TimeSlot, SlotsApiResponse, BookingResponse 
 import {
   formatUSPhoneNumber,
   isValidUSPhone,
+  isValidEmail,
   formatCurrency,
   formatDurationMinutes,
   hasActiveDiscount,
@@ -13,10 +14,12 @@ import {
   matchLocationZone,
   composeServiceAddress,
   OUT_OF_SERVICE_AREA_MESSAGE,
+  PAY_ON_SITE_DETAIL,
+  PAY_ON_SITE_LABEL,
 } from '@/lib/utils'
 import Link from 'next/link'
 import { X, Calendar, CheckCircle2, AlertCircle, Loader2, CheckCheck, MapPin, Tag } from 'lucide-react'
-import { DatePickerCalendar, toISODate } from './DatePickerCalendar'
+import { DatePickerCalendar, toISODate, defaultBookingDate } from './DatePickerCalendar'
 import { vehicleCategorySizeHint } from '@/lib/settings'
 import { getPackageSizeRate } from '@/lib/catalog'
 
@@ -30,14 +33,15 @@ interface BookingModalProps {
 export function BookingModal({ isOpen, onClose, configuration, locationZones }: BookingModalProps) {
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
+  const [email, setEmail] = useState('')
   const [street, setStreet] = useState('')
   const [zipOrCity, setZipOrCity] = useState('')
   const [vehicle, setVehicle] = useState('')
   const [honeypot, setHoneypot] = useState('') // Spam trap field
 
-  // Date selection (defaults to tomorrow if after 5pm, or today)
+  // Date selection (after 5pm local, start with tomorrow so leftover evening hours are not empty)
   const todayStr = toISODate(new Date())
-  const [selectedDate, setSelectedDate] = useState(todayStr)
+  const [selectedDate, setSelectedDate] = useState(defaultBookingDate)
 
   // Slots state
   const [slots, setSlots] = useState<TimeSlot[]>([])
@@ -107,7 +111,9 @@ export function BookingModal({ isOpen, onClose, configuration, locationZones }: 
             setSlotsMessage(data.message || "We're closed on this day.")
           } else if (data.slots.length === 0) {
             setSlots([])
-            setSlotsMessage('No available time slots remaining for this date. Please select another day.')
+            setSlotsMessage(
+              data.message || 'No available time slots remaining for this date. Please select another day.'
+            )
           } else {
             setSlots(data.slots)
             setSelectedSlotIso(data.slots[0].startIso)
@@ -128,6 +134,7 @@ export function BookingModal({ isOpen, onClose, configuration, locationZones }: 
 
   useEffect(() => {
     if (!isOpen) return
+    setSelectedDate(defaultBookingDate())
     const prefill = configuration?.serviceZip?.trim()
     if (prefill) {
       setZipOrCity(prefill)
@@ -187,6 +194,11 @@ export function BookingModal({ isOpen, onClose, configuration, locationZones }: 
       return
     }
 
+    if (!isValidEmail(email)) {
+      setErrorMessage('Please enter a valid email address so we can send your booking details.')
+      return
+    }
+
     if (!street.trim()) {
       setErrorMessage('Please enter the street address where we should arrive.')
       return
@@ -214,6 +226,7 @@ export function BookingModal({ isOpen, onClose, configuration, locationZones }: 
         website_trap: honeypot,
         customer_name: name,
         customer_phone: phone,
+        customer_email: email.trim(),
         customer_address: composeServiceAddress(street, zipOrCity),
         zip_code: zipOrCity.trim(),
         vehicle_details: vehicle,
@@ -309,9 +322,16 @@ export function BookingModal({ isOpen, onClose, configuration, locationZones }: 
 
             <p className="text-xs text-slate-300 max-w-sm mx-auto mb-6 leading-relaxed">
               We received your detailing request for{' '}
-              <strong className="text-white">{configuration.selectedService.name}</strong>. An
-              automated SMS confirmation with full breakdown has been sent to{' '}
-              <span className="text-brand-neon font-semibold">{phone}</span>.
+              <strong className="text-white">{configuration.selectedService.name}</strong>. A
+              confirmation email with full details has been sent to{' '}
+              <span className="text-brand-neon font-semibold">{email}</span>
+              {phone ? (
+                <>
+                  , and an SMS was sent to{' '}
+                  <span className="text-brand-neon font-semibold">{phone}</span>
+                </>
+              ) : null}
+              .
             </p>
 
             <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-4 text-left text-xs space-y-2.5 mb-6 text-slate-300">
@@ -371,7 +391,12 @@ export function BookingModal({ isOpen, onClose, configuration, locationZones }: 
 
               <div className="flex justify-between gap-3">
                 <span className="text-slate-500">Payment:</span>
-                <span className="text-emerald-400 font-semibold text-right">Pay On-Site After Service</span>
+                <span className="text-emerald-400 font-semibold text-right">{PAY_ON_SITE_LABEL}</span>
+              </div>
+
+              <div className="flex justify-between gap-3">
+                <span className="text-slate-500 shrink-0">Email:</span>
+                <span className="text-white text-right break-words">{email}</span>
               </div>
 
               <div className="flex justify-between gap-3">
@@ -399,7 +424,7 @@ export function BookingModal({ isOpen, onClose, configuration, locationZones }: 
                 Confirm Appointment
               </h3>
               <p className="text-xs text-slate-400 mt-1">
-                No upfront payment required. Pay after service inspection on-site.
+                {PAY_ON_SITE_DETAIL}
               </p>
             </div>
 
@@ -500,6 +525,24 @@ export function BookingModal({ isOpen, onClose, configuration, locationZones }: 
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-brand-cyan transition"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-300 mb-1">
+                  Email *
+                </label>
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  placeholder="you@email.com"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-brand-cyan transition"
+                />
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  We email your appointment details here and keep a copy for the shop.
+                </p>
               </div>
 
               <div>

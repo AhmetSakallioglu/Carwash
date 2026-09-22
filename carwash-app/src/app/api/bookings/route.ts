@@ -9,6 +9,7 @@ import {
 } from '@/lib/supabase/mock-data'
 import {
   isValidUSPhone,
+  isValidEmail,
   formatUSPhoneNumber,
   formatDateTimeCT,
   generateAppointmentCode,
@@ -17,11 +18,13 @@ import {
   OUT_OF_SERVICE_AREA_MESSAGE,
 } from '@/lib/utils'
 import { sendBookingConfirmedSMS } from '@/lib/twilio'
+import { sendBookingEmails } from '@/lib/mail'
 import { createCalendarEvent, isRealGoogleEventId } from '@/lib/calendar'
 import { BookingSubmissionPayload, SelectedAddon, Appointment, LocationZone, Service, VehicleCategory } from '@/types'
 import { getBusinessSettings } from '@/lib/supabase/queries'
 import { getPackageSizeRate, hydrateService, hydrateVehicleCategory } from '@/lib/catalog'
 
+export const runtime = 'nodejs'
 export const maxDuration = 60
 
 async function loadActiveLocationZones(isLiveDb: boolean): Promise<LocationZone[]> {
@@ -66,6 +69,7 @@ export async function POST(request: NextRequest) {
     if (
       !body.customer_name ||
       !body.customer_phone ||
+      !body.customer_email ||
       !body.customer_address ||
       !body.vehicle_details ||
       !body.service_id ||
@@ -85,7 +89,15 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    if (!isValidEmail(body.customer_email)) {
+      return NextResponse.json(
+        { success: false, error: 'Please provide a valid email address.' },
+        { status: 400 }
+      )
+    }
+
     const formattedPhone = formatUSPhoneNumber(body.customer_phone)
+    const customerEmail = body.customer_email.trim().toLowerCase()
     const startTimeDate = new Date(body.start_time)
     if (isNaN(startTimeDate.getTime())) {
       return NextResponse.json(
@@ -226,12 +238,11 @@ export async function POST(request: NextRequest) {
       try {
         const supabase = createAdminClient()
 
-        const { data: inserted, error: insertError } = await supabase
-          .from('appointments')
-          .insert({
+        const record = {
             appointment_code: appointmentCode,
             customer_name: body.customer_name.trim(),
             customer_phone: formattedPhone,
+            customer_email: customerEmail,
             customer_address: body.customer_address.trim(),
             vehicle_details: body.vehicle_details.trim(),
             service_id: body.service_id,
@@ -243,30 +254,29 @@ export async function POST(request: NextRequest) {
             total_price: totalPrice,
             start_time: startTimeDate.toISOString(),
             end_time: endTimeDate.toISOString(),
-            status: 'confirmed',
-          })
+            status: 'confirmed' as const,
+          }
+
+        let { data: inserted, error: insertError } = await supabase
+          .from('appointments')
+          .insert(record)
           .select()
           .single()
+
+        if (insertError && /customer_email/i.test(insertError.message || '')) {
+          const { customer_email: _email, ...withoutEmail } = record
+          ;({ data: inserted, error: insertError } = await supabase
+            .from('appointments')
+            .insert(withoutEmail)
+            .select()
+            .single())
+        }
 
         if (insertError || !inserted) {
           console.warn('[Supabase Insert fallback to memory]:', insertError)
           createdAppointment = {
             id: `mock_apt_${Date.now()}`,
-            appointment_code: appointmentCode,
-            customer_name: body.customer_name.trim(),
-            customer_phone: formattedPhone,
-            customer_address: body.customer_address.trim(),
-            vehicle_details: body.vehicle_details.trim(),
-            service_id: body.service_id,
-            vehicle_category_id: body.vehicle_category_id,
-            location_zone_id: resolvedZoneId,
-            selected_addons: selectedAddonsData,
-            travel_fee: locationTravelFee,
-            travel_time_minutes: locationTravelTimeMinutes,
-            total_price: totalPrice,
-            start_time: startTimeDate.toISOString(),
-            end_time: endTimeDate.toISOString(),
-            status: 'confirmed',
+            ...record,
             cancellation_reason: null,
             google_event_id: null,
             created_at: new Date().toISOString(),
@@ -274,7 +284,10 @@ export async function POST(request: NextRequest) {
           }
           MOCK_APPOINTMENTS.unshift(createdAppointment)
         } else {
-          createdAppointment = inserted as unknown as Appointment
+          createdAppointment = {
+            ...(inserted as unknown as Appointment),
+            customer_email: customerEmail,
+          }
         }
       } catch (dbErr) {
         console.warn('[Supabase DB exception fallback]:', dbErr)
@@ -283,6 +296,7 @@ export async function POST(request: NextRequest) {
           appointment_code: appointmentCode,
           customer_name: body.customer_name.trim(),
           customer_phone: formattedPhone,
+          customer_email: customerEmail,
           customer_address: body.customer_address.trim(),
           vehicle_details: body.vehicle_details.trim(),
           service_id: body.service_id,
@@ -309,6 +323,7 @@ export async function POST(request: NextRequest) {
         appointment_code: appointmentCode,
         customer_name: body.customer_name.trim(),
         customer_phone: formattedPhone,
+        customer_email: customerEmail,
         customer_address: body.customer_address.trim(),
         vehicle_details: body.vehicle_details.trim(),
         service_id: body.service_id,
@@ -344,6 +359,49 @@ export async function POST(request: NextRequest) {
       zipCode: body.zip_code,
     }
 
+    // SMTP/SMS must finish before the response. On Vercel, work scheduled with
+    // after() is frozen as soon as the function returns, so Gmail never sends.
+    try {
+      const settings = await getBusinessSettings()
+      const durationMinutes =
+        serviceDuration + selectedAddonsData.reduce((acc, a) => acc + a.duration_minutes, 0)
+      const notify = {
+        customerName: createdAppointment.customer_name,
+        customerPhone: createdAppointment.customer_phone,
+        appointmentCode: createdAppointment.appointment_code,
+        serviceName,
+        dateTimeFormatted: formattedDateTime,
+        customerAddress: createdAppointment.customer_address,
+        totalPrice: createdAppointment.total_price,
+        zoneName: locationZoneName,
+        travelFee: locationTravelFee,
+        totalDurationMinutes: durationMinutes,
+        discountSavings,
+        businessName: settings.business_name,
+        businessPhone: settings.phone,
+      }
+      const [smsResult, mailResult] = await Promise.allSettled([
+        sendBookingConfirmedSMS(notify),
+        sendBookingEmails({
+          ...notify,
+          customerEmail,
+          vehicleLabel,
+          vehicleDetails: createdAppointment.vehicle_details,
+          addonsSummary,
+        }),
+      ])
+      if (smsResult.status === 'rejected') {
+        console.error('[Twilio Non-fatal Error]:', smsResult.reason)
+      }
+      if (mailResult.status === 'rejected') {
+        console.error('[Mail Non-fatal Error]:', mailResult.reason)
+      } else {
+        console.log('[Mail] Booking emails result:', mailResult.value)
+      }
+    } catch (notifyErr) {
+      console.error('[Booking notify Non-fatal Error]:', notifyErr)
+    }
+
     after(async () => {
       try {
         const gcalEventId = await createCalendarEvent(calendarPayload)
@@ -362,27 +420,6 @@ export async function POST(request: NextRequest) {
         }
       } catch (calendarErr) {
         console.error('[Google Calendar Non-fatal Error]:', calendarErr)
-      }
-
-      try {
-        const settings = await getBusinessSettings()
-        await sendBookingConfirmedSMS({
-          customerName: createdAppointment.customer_name,
-          customerPhone: createdAppointment.customer_phone,
-          appointmentCode: createdAppointment.appointment_code,
-          serviceName,
-          dateTimeFormatted: formattedDateTime,
-          customerAddress: createdAppointment.customer_address,
-          totalPrice: createdAppointment.total_price,
-          zoneName: locationZoneName,
-          travelFee: locationTravelFee,
-          totalDurationMinutes: serviceDuration + selectedAddonsData.reduce((acc, a) => acc + a.duration_minutes, 0),
-          discountSavings,
-          businessName: settings.business_name,
-          businessPhone: settings.phone,
-        })
-      } catch (smsErr) {
-        console.error('[Twilio Non-fatal Error]:', smsErr)
       }
     })
 

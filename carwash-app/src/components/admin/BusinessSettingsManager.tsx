@@ -1,9 +1,9 @@
 'use client'
 
-import React, { useState } from 'react'
-import { BusinessSettings } from '@/types'
+import React, { useEffect, useState } from 'react'
+import { BusinessSettings, GoogleReviewsResponse } from '@/types'
 import { saveSettingsAction } from '@/app/actions/admin'
-import { Save, Check, Loader2, Building, Phone, Mail, MapPin, Clock, Star, BarChart3, ChevronsLeftRight } from 'lucide-react'
+import { Save, Check, Loader2, Building, Phone, Mail, MapPin, Clock, Star, BarChart3, ChevronsLeftRight, LayoutGrid, RefreshCw } from 'lucide-react'
 import { ImageDropzone } from './ImageDropzone'
 import { ResponsiveSelect } from '@/components/ResponsiveSelect'
 
@@ -16,6 +16,35 @@ export function BusinessSettingsManager({ initialSettings }: BusinessSettingsMan
   const [isSaving, setIsSaving] = useState(false)
   const [saveSuccess, setSaveSuccess] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [liveGoogle, setLiveGoogle] = useState<GoogleReviewsResponse | null>(null)
+  const [isRefreshingGoogle, setIsRefreshingGoogle] = useState(false)
+
+  const loadLiveGoogle = async (refresh = false) => {
+    setIsRefreshingGoogle(true)
+    try {
+      const response = await fetch(`/api/google-reviews${refresh ? '?refresh=1' : ''}`, { cache: 'no-store' })
+      const data = (await response.json()) as GoogleReviewsResponse
+      setLiveGoogle(data)
+    } catch {
+      setLiveGoogle({
+        success: false,
+        enabled: true,
+        rating: null,
+        total_reviews: null,
+        reviews: [],
+        photos: [],
+        place_url: null,
+        photos_url: null,
+        error: 'Could not load live Google reviews.',
+      })
+    } finally {
+      setIsRefreshingGoogle(false)
+    }
+  }
+
+  useEffect(() => {
+    loadLiveGoogle(true)
+  }, [])
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -47,7 +76,7 @@ export function BusinessSettingsManager({ initialSettings }: BusinessSettingsMan
             <Building className="w-5 h-5 text-brand-neon shrink-0" /> Austin Business Settings
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
-            Configure business details, hero metrics, Google reviews, before/after images, and calendar booking intervals.
+            Configure business details, homepage info boxes, hero metrics, Google reviews, before/after images, and calendar booking intervals.
           </p>
         </div>
 
@@ -200,24 +229,6 @@ export function BusinessSettingsManager({ initialSettings }: BusinessSettingsMan
               />
             </div>
             <div>
-              <label className="block font-semibold text-slate-300 mb-1">Google Rating Override</label>
-              <input
-                type="number"
-                min={0}
-                max={5}
-                step={0.1}
-                value={settings.hero_rating_override ?? ''}
-                onChange={e =>
-                  setSettings({
-                    ...settings,
-                    hero_rating_override: e.target.value === '' ? null : Number(e.target.value),
-                  })
-                }
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-brand-cyan"
-                placeholder="Leave blank to use Google"
-              />
-            </div>
-            <div>
               <label className="block font-semibold text-slate-300 mb-1">Stat 3 Value</label>
               <input
                 type="text"
@@ -298,21 +309,33 @@ export function BusinessSettingsManager({ initialSettings }: BusinessSettingsMan
               Used with GOOGLE_PLACES_API_KEY from environment variables. Falls back to GOOGLE_PLACE_ID if this is empty.
             </span>
           </div>
-          <div>
-            <label className="block font-semibold text-slate-300 mb-1">Review Count Override</label>
-            <input
-              type="number"
-              min={0}
-              value={settings.hero_review_count_override ?? ''}
-              onChange={e =>
-                setSettings({
-                  ...settings,
-                  hero_review_count_override: e.target.value === '' ? null : Number(e.target.value),
-                })
-              }
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-brand-cyan"
-              placeholder="Leave blank to use Google"
-            />
+          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <p className="font-semibold text-slate-200">Live Google data</p>
+              <button
+                type="button"
+                onClick={() => loadLiveGoogle(true)}
+                disabled={isRefreshingGoogle}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 text-[10px] font-bold text-slate-200 cursor-pointer disabled:opacity-50"
+              >
+                {isRefreshingGoogle ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                Refresh
+              </button>
+            </div>
+            {liveGoogle?.error ? (
+              <p className="text-[11px] text-amber-300">{liveGoogle.error}</p>
+            ) : liveGoogle ? (
+              <p className="text-[11px] text-slate-400">
+                Google currently shows{' '}
+                <span className="text-white font-semibold">
+                  {liveGoogle.rating != null ? liveGoogle.rating.toFixed(1) : '—'}
+                </span>
+                {liveGoogle.total_reviews != null ? ` from ${liveGoogle.total_reviews} review${liveGoogle.total_reviews === 1 ? '' : 's'}` : ''}
+                . Rating, count, and written reviews update on the homepage automatically.
+              </p>
+            ) : (
+              <p className="text-[11px] text-slate-500">Loading live Google reviews…</p>
+            )}
           </div>
         </div>
 
@@ -359,6 +382,62 @@ export function BusinessSettingsManager({ initialSettings }: BusinessSettingsMan
               onChange={url => setSettings({ ...settings, before_after_after_image_url: url })}
             />
           </div>
+        </div>
+
+        <div className="pt-4 border-t border-slate-800 space-y-4">
+          <h4 className="font-display text-sm font-bold text-white flex items-center gap-2">
+            <LayoutGrid className="w-4 h-4 text-brand-neon" /> Homepage Info Boxes
+          </h4>
+          <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-950 border border-slate-800">
+            <div>
+              <span className="block font-semibold text-slate-200">Show 3 info boxes on homepage</span>
+              <span className="text-[10px] text-slate-500">
+                Each box needs a short title and a short sentence.
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(settings.show_highlights)}
+              onClick={() => setSettings({ ...settings, show_highlights: !settings.show_highlights })}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition cursor-pointer ${
+                settings.show_highlights ? 'bg-brand-cyan' : 'bg-slate-700'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-black transition ${
+                  settings.show_highlights ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </label>
+          {[
+            { titleKey: 'highlight_1_title' as const, bodyKey: 'highlight_1_body' as const },
+            { titleKey: 'highlight_2_title' as const, bodyKey: 'highlight_2_body' as const },
+            { titleKey: 'highlight_3_title' as const, bodyKey: 'highlight_3_body' as const },
+          ].map((field, index) => (
+              <div key={field.titleKey} className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-brand-neon">Box {index + 1}</p>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">Title</label>
+                  <input
+                    type="text"
+                    value={settings[field.titleKey] || ''}
+                    onChange={e => setSettings({ ...settings, [field.titleKey]: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-brand-cyan"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">Text</label>
+                  <textarea
+                    rows={2}
+                    value={settings[field.bodyKey] || ''}
+                    onChange={e => setSettings({ ...settings, [field.bodyKey]: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-brand-cyan resize-none"
+                  />
+                </div>
+              </div>
+            ))}
         </div>
       </form>
     </div>

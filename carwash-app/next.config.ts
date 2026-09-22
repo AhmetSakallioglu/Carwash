@@ -14,7 +14,7 @@ const nextConfig: NextConfig = {
   eslint: {
     ignoreDuringBuilds: true,
   },
-  serverExternalPackages: ["@supabase/supabase-js", "@supabase/ssr"],
+  serverExternalPackages: ["@supabase/supabase-js", "@supabase/ssr", "googleapis", "twilio", "nodemailer"],
   experimental: {
     serverActions: {
       bodySizeLimit: "10mb",

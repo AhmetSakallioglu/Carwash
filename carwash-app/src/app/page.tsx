@@ -3,6 +3,7 @@ import {
   getVehicleCategories,
   getAddons,
   getGalleryItems,
+  getHomepagePhotos,
   getLocationZones,
   getBusinessSettings,
   getBusinessSchedules,
@@ -21,12 +22,13 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function HomePage() {
-  const [services, categories, addons, galleryItems, locationZones, settings, schedules, googleReviews] =
+  const [services, categories, addons, galleryItems, homepagePhotos, locationZones, settings, schedules, googleReviews] =
     await Promise.all([
       getServices(),
       getVehicleCategories(),
       getAddons(),
       getGalleryItems(),
+      getHomepagePhotos(),
       getLocationZones(),
       getBusinessSettings(),
       getBusinessSchedules(),
@@ -41,6 +43,7 @@ export default async function HomePage() {
         categories={categories}
         addons={addons}
         galleryItems={galleryItems}
+        homepagePhotos={homepagePhotos}
         locationZones={locationZones}
         settings={settings}
         schedules={schedules}

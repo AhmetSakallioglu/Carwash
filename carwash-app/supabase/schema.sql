@@ -69,6 +69,13 @@ CREATE TABLE IF NOT EXISTS public.business_settings (
     show_before_after BOOLEAN NOT NULL DEFAULT true,
     before_after_before_image_url TEXT NOT NULL DEFAULT 'https://images.unsplash.com/photo-1601362840469-51e4d8d58785?auto=format&fit=crop&w=1400&q=80',
     before_after_after_image_url TEXT NOT NULL DEFAULT 'https://images.unsplash.com/photo-1617814076367-b759c7d7e738?auto=format&fit=crop&w=1400&q=80',
+    show_highlights BOOLEAN NOT NULL DEFAULT true,
+    highlight_1_title TEXT NOT NULL DEFAULT 'We Come To You',
+    highlight_1_body TEXT NOT NULL DEFAULT 'Mobile detailing at your driveway or workplace across Greater Austin.',
+    highlight_2_title TEXT NOT NULL DEFAULT 'Pay On-Site',
+    highlight_2_body TEXT NOT NULL DEFAULT 'No deposits. Inspect the finish, then pay when the work is done.',
+    highlight_3_title TEXT NOT NULL DEFAULT 'Pro Van, Every Job',
+    highlight_3_body TEXT NOT NULL DEFAULT 'Commercial tools, quality products, and a fully equipped mobile setup.',
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
 );
@@ -123,6 +130,7 @@ CREATE TABLE IF NOT EXISTS public.appointments (
     appointment_code TEXT NOT NULL UNIQUE,
     customer_name TEXT NOT NULL,
     customer_phone TEXT NOT NULL,
+    customer_email TEXT NOT NULL DEFAULT '',
     customer_address TEXT NOT NULL,
     vehicle_details TEXT NOT NULL,
     service_id UUID NOT NULL REFERENCES public.services(id) ON DELETE RESTRICT,

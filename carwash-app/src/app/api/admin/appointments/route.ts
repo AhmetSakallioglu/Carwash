@@ -39,7 +39,7 @@ export async function GET(request: NextRequest) {
       }
 
       if (search) {
-        query = query.or(`customer_name.ilike.%${search}%,customer_phone.ilike.%${search}%,appointment_code.ilike.%${search}%`)
+        query = query.or(`customer_name.ilike.%${search}%,customer_phone.ilike.%${search}%,customer_email.ilike.%${search}%,appointment_code.ilike.%${search}%`)
       }
 
       const { data, error } = await query
@@ -54,6 +54,7 @@ export async function GET(request: NextRequest) {
             a =>
               a.customer_name.toLowerCase().includes(s) ||
               a.customer_phone.includes(s) ||
+              (a.customer_email || '').toLowerCase().includes(s) ||
               a.appointment_code.toLowerCase().includes(s)
           )
         }
@@ -72,10 +73,11 @@ export async function GET(request: NextRequest) {
       if (search) {
         const s = search.toLowerCase()
         filtered = filtered.filter(
-          a =>
-            a.customer_name.toLowerCase().includes(s) ||
-            a.customer_phone.includes(s) ||
-            a.appointment_code.toLowerCase().includes(s)
+            a =>
+              a.customer_name.toLowerCase().includes(s) ||
+              a.customer_phone.includes(s) ||
+              (a.customer_email || '').toLowerCase().includes(s) ||
+              a.appointment_code.toLowerCase().includes(s)
         )
       }
 
