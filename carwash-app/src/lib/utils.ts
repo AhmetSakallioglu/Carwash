@@ -213,23 +213,6 @@ export function formatLocationZoneOption(zone: {
 export const OUT_OF_SERVICE_AREA_MESSAGE =
   'We do not currently service this location. Enter a Greater Austin street address with a 5-digit ZIP (e.g. 78701, 78681, 78626) or city such as Georgetown, Round Rock, or Cedar Park.'
 
-/**
- * Extract a 5-digit US ZIP from free-text address / ZIP input.
- */
-export function extractZipCode(input: string): string | null {
-  const match = String(input || '').match(/\b(\d{5})(?:-\d{4})?\b/)
-  return match ? match[1] : null
-}
-
-type MatchableLocationZone = {
-  zone_name: string
-  zip_codes?: string[] | null
-  is_active?: boolean | null
-  sort_order?: number | null
-  travel_fee?: number | null
-  travel_time_minutes?: number | null
-}
-
 const CITY_ZONE_HINTS: Array<{ pattern: RegExp; nameIncludes: string[] }> = [
   {
     pattern: /\b(san\s*marcos|georgetown|buda|kyle)\b/i,
@@ -253,6 +236,80 @@ const CITY_ZONE_HINTS: Array<{ pattern: RegExp; nameIncludes: string[] }> = [
   },
 ]
 
+const STREET_FOLLOWER =
+  /^(?:n|s|e|w|ne|nw|se|sw|n\.|s\.|e\.|w\.|north|south|east|west|st|st\.|street|ave|ave\.|avenue|rd|rd\.|road|ln|ln\.|lane|dr|dr\.|drive|blvd|blvd\.|boulevard|ct|ct\.|court|pl|pl\.|place|pkwy|parkway|hwy|highway|fm|rr|loop|cir|circle|way|trl|trail|ter|terrace|cv|cove|pass|run|xing|crossing|apt|apartment|unit|ste|suite|#)\b/i
+
+const STREET_WORD =
+  /\b(?:st|street|ave|avenue|rd|road|ln|lane|dr|drive|blvd|boulevard|ct|court|pl|place|pkwy|parkway|hwy|highway|fm|rr|loop|cir|circle|way|trl|trail|ter|terrace|cv|cove|pass|run|xing|crossing)\b/i
+
+function isCityOnlyRemainder(rest: string): boolean {
+  const cleaned = rest.replace(/^,+\s*/, '').trim()
+  if (!cleaned) return true
+  if (STREET_WORD.test(cleaned) || STREET_FOLLOWER.test(cleaned)) return false
+  return CITY_ZONE_HINTS.some(hint => hint.pattern.test(cleaned))
+}
+
+function isLikelyHouseNumber(text: string, index: number, tokenLength: number): boolean {
+  const before = text.slice(0, index)
+  const after = text.slice(index + tokenLength)
+  if (/(?:^|[\s,])(?:apt|apartment|unit|ste|suite|#)\s*$/i.test(before)) return true
+
+  const atSegmentStart = before.trim() === '' || /[,;\n]\s*$/.test(before)
+  if (!atSegmentStart) return false
+
+  const rest = after.trim()
+  if (!rest) return false
+  if (STREET_FOLLOWER.test(rest)) return true
+  if (/^[A-Za-z]/.test(rest) && !isCityOnlyRemainder(rest)) return true
+  return false
+}
+
+/**
+ * Extract 5-digit US ZIP codes from free-text address / ZIP input.
+ * Leading street numbers such as 11723 in "11723 N FM 620" are ignored.
+ */
+export function extractZipCodes(input: string): string[] {
+  const text = String(input || '').trim()
+  if (!text) return []
+  if (/^\d{5}(?:-\d{4})?$/.test(text)) return [text.slice(0, 5)]
+
+  const zips: string[] = []
+  const seen = new Set<string>()
+
+  for (const match of text.matchAll(/\b(\d{5})(-\d{4})?\b/g)) {
+    const zip = match[1]
+    const plus4 = match[2]
+    const index = match.index ?? 0
+    const before = text.slice(0, index)
+
+    if (!plus4 && isLikelyHouseNumber(text, index, match[0].length)) continue
+    if (!plus4 && /(?:apt|apartment|unit|ste|suite|#)\s*$/i.test(before)) continue
+    if (seen.has(zip)) continue
+    seen.add(zip)
+    zips.push(zip)
+  }
+
+  return zips
+}
+
+/**
+ * Extract a 5-digit US ZIP from free-text address / ZIP input.
+ * Prefers the last ZIP so street numbers at the start are not used.
+ */
+export function extractZipCode(input: string): string | null {
+  const zips = extractZipCodes(input)
+  return zips.length ? zips[zips.length - 1] : null
+}
+
+type MatchableLocationZone = {
+  zone_name: string
+  zip_codes?: string[] | null
+  is_active?: boolean | null
+  sort_order?: number | null
+  travel_fee?: number | null
+  travel_time_minutes?: number | null
+}
+
 function normalizedZoneZips(zone: MatchableLocationZone): string[] {
   return (zone.zip_codes || []).map(code => String(code).trim().slice(0, 5)).filter(Boolean)
 }
@@ -274,11 +331,7 @@ export function matchLocationZone<T extends MatchableLocationZone>(
 
   if (active.length === 0) return null
 
-  const zips = Array.from(
-    new Set(
-      [...String(addressOrZip || '').matchAll(/\b(\d{5})(?:-\d{4})?\b/g)].map(match => match[1])
-    )
-  )
+  const zips = extractZipCodes(addressOrZip)
 
   if (zips.length > 0) {
     const matchedZones = zips.map(

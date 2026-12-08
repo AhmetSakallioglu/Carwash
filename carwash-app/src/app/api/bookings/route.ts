@@ -107,7 +107,7 @@ export async function POST(request: NextRequest) {
     }
 
     const isLiveDb = isSupabaseConfigured()
-    const locationLookup = [body.zip_code, body.customer_address].filter(Boolean).join(' ')
+    const locationLookup = [body.customer_address, body.zip_code].filter(Boolean).join(', ')
     const activeZones = await loadActiveLocationZones(isLiveDb)
     const matchedZone = matchLocationZone(locationLookup, activeZones)
 

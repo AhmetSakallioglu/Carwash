@@ -56,7 +56,7 @@ export function BookingModal({ isOpen, onClose, configuration, locationZones }: 
   const [confirmedAppointment, setConfirmedAppointment] = useState<Appointment | null>(null)
 
   const detectedZone = useMemo(() => {
-    return matchLocationZone(`${street} ${zipOrCity}`, locationZones)
+    return matchLocationZone(composeServiceAddress(street, zipOrCity), locationZones)
   }, [street, zipOrCity, locationZones])
 
   const liveTravelFee = detectedZone?.travel_fee || 0
