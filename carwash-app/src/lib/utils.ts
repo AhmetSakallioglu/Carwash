@@ -215,19 +215,19 @@ export const OUT_OF_SERVICE_AREA_MESSAGE =
 
 const CITY_ZONE_HINTS: Array<{ pattern: RegExp; nameIncludes: string[] }> = [
   {
-    pattern: /\b(san\s*marcos|georgetown|buda|kyle)\b/i,
-    nameIncludes: ['georgetown', 'buda', 'san marcos'],
+    pattern: /\b(san\s*marcos|buda|kyle)\b/i,
+    nameIncludes: ['san marcos', 'buda', 'kyle', 'outer'],
   },
   {
-    pattern: /\b(lakeway|west\s*lake|westlake|bee\s*cave)\b/i,
-    nameIncludes: ['west lake', 'lakeway'],
+    pattern: /\b(georgetown|lago\s*vista|lakeway|west\s*lake|westlake|bee\s*cave)\b/i,
+    nameIncludes: ['georgetown', 'lago vista', 'west lake', 'lakeway'],
   },
   {
     pattern: /\b(round\s*rock|cedar\s*park|pflugerville|leander|\bdomain\b)\b/i,
-    nameIncludes: ['round rock', 'cedar park', 'domain'],
+    nameIncludes: ['round rock', 'cedar park', 'pflugerville', 'domain'],
   },
   {
-    pattern: /\b(downtown|central austin)\b/i,
+    pattern: /\b(downtown|central austin|south austin|east austin)\b/i,
     nameIncludes: ['central austin', 'downtown'],
   },
   {
@@ -235,6 +235,18 @@ const CITY_ZONE_HINTS: Array<{ pattern: RegExp; nameIncludes: string[] }> = [
     nameIncludes: ['central austin', 'downtown'],
   },
 ]
+
+const WEST_LAKE_ZIPS = new Set([
+  '78626', '78627', '78628', '78633', '78645', '78669',
+  '78730', '78732', '78733', '78734', '78735', '78736', '78738', '78746',
+])
+const ROUND_ROCK_ZIPS = new Set([
+  '78613', '78630', '78641', '78646', '78660', '78664', '78665', '78681',
+  '78717', '78726', '78727', '78728', '78729', '78750', '78753', '78754', '78758', '78759',
+])
+const OUTER_RING_ZIPS = new Set([
+  '78610', '78619', '78620', '78640', '78644', '78652', '78655', '78656', '78666', '78676',
+])
 
 const STREET_FOLLOWER =
   /^(?:n|s|e|w|ne|nw|se|sw|n\.|s\.|e\.|w\.|north|south|east|west|st|st\.|street|ave|ave\.|avenue|rd|rd\.|road|ln|ln\.|lane|dr|dr\.|drive|blvd|blvd\.|boulevard|ct|ct\.|court|pl|pl\.|place|pkwy|parkway|hwy|highway|fm|rr|loop|cir|circle|way|trl|trail|ter|terrace|cv|cove|pass|run|xing|crossing|apt|apartment|unit|ste|suite|#)\b/i
@@ -311,14 +323,75 @@ type MatchableLocationZone = {
 }
 
 function normalizedZoneZips(zone: MatchableLocationZone): string[] {
-  return (zone.zip_codes || []).map(code => String(code).trim().slice(0, 5)).filter(Boolean)
+  const raw = zone.zip_codes as string[] | string | null | undefined
+  const list = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+      ? raw.split(/[,\s]+/)
+      : []
+  return list.map(code => String(code).trim().slice(0, 5)).filter(code => /^\d{5}$/.test(code))
+}
+
+function allFiveDigitTokens(input: string): string[] {
+  return Array.from(
+    new Set([...String(input || '').matchAll(/\b(\d{5})(?:-\d{4})?\b/g)].map(match => match[1]))
+  )
+}
+
+function findZoneByNameHints<T extends MatchableLocationZone>(zones: T[], keywords: string[]): T | null {
+  return (
+    zones.find(zone =>
+      keywords.some(keyword => zone.zone_name.toLowerCase().includes(keyword))
+    ) || null
+  )
+}
+
+function pickHighestFeeZone<T extends MatchableLocationZone>(zones: T[]): T | null {
+  return zones.reduce<T | null>((best, zone) => {
+    if (!best) return zone
+    const bestFee = Number(best.travel_fee || 0)
+    const zoneFee = Number(zone.travel_fee || 0)
+    if (zoneFee !== bestFee) return zoneFee > bestFee ? zone : best
+    return Number(zone.travel_time_minutes || 0) > Number(best.travel_time_minutes || 0) ? zone : best
+  }, null)
+}
+
+function greaterAustinFallbackZone<T extends MatchableLocationZone>(zip: string, zones: T[]): T | null {
+  if (WEST_LAKE_ZIPS.has(zip)) {
+    return findZoneByNameHints(zones, ['west lake', 'lakeway', 'lago vista', 'georgetown'])
+  }
+  if (ROUND_ROCK_ZIPS.has(zip)) {
+    return findZoneByNameHints(zones, ['round rock', 'cedar park', 'pflugerville', 'domain'])
+  }
+  if (OUTER_RING_ZIPS.has(zip)) {
+    return findZoneByNameHints(zones, ['outer', 'kyle', 'buda', 'san marcos'])
+  }
+  if (zip.startsWith('787')) {
+    return findZoneByNameHints(zones, ['central austin', 'downtown']) || zones[0] || null
+  }
+  if (zip.startsWith('786')) {
+    return (
+      findZoneByNameHints(zones, ['outer', 'kyle', 'buda', 'san marcos']) ||
+      pickHighestFeeZone(zones)
+    )
+  }
+  return null
+}
+
+function matchCityZone<T extends MatchableLocationZone>(input: string, zones: T[]): T | null {
+  const haystack = String(input || '').toLowerCase()
+  for (const hint of CITY_ZONE_HINTS) {
+    if (!hint.pattern.test(haystack)) continue
+    const hit = findZoneByNameHints(zones, hint.nameIncludes)
+    if (hit) return hit
+  }
+  return null
 }
 
 /**
- * Match a street/ZIP/city string against location_zones.zip_codes.
- * ZIP is authoritative: an unmatched 5-digit ZIP never falls back to a cheaper city zone.
- * If multiple ZIPs are present, the highest travel-fee zone wins so clients cannot
- * pair a cheap ZIP with a far-north address.
+ * Match a street / ZIP / city string to a travel zone.
+ * Street numbers are ignored. Admin ZIP lists win when present; otherwise Greater
+ * Austin 787xx / 786xx still map to a zone so incomplete ZIP lists do not block bookings.
  */
 export function matchLocationZone<T extends MatchableLocationZone>(
   addressOrZip: string,
@@ -331,36 +404,27 @@ export function matchLocationZone<T extends MatchableLocationZone>(
 
   if (active.length === 0) return null
 
-  const zips = extractZipCodes(addressOrZip)
+  const listedMatches = allFiveDigitTokens(addressOrZip)
+    .map(zip => active.find(zone => normalizedZoneZips(zone).includes(zip)))
+    .filter((zone): zone is T => Boolean(zone))
 
-  if (zips.length > 0) {
-    const matchedZones = zips.map(
-      zip => active.find(zone => normalizedZoneZips(zone).includes(zip)) || null
-    )
-    if (matchedZones.some(zone => zone === null)) return null
-
-    return matchedZones.reduce((best, zone) => {
-      if (!best) return zone
-      if (!zone) return best
-      const bestFee = Number(best.travel_fee || 0)
-      const zoneFee = Number(zone.travel_fee || 0)
-      if (zoneFee !== bestFee) return zoneFee > bestFee ? zone : best
-      return Number(zone.travel_time_minutes || 0) > Number(best.travel_time_minutes || 0)
-        ? zone
-        : best
-    }, matchedZones[0])
+  if (listedMatches.length > 0) {
+    return pickHighestFeeZone(listedMatches)
   }
 
-  const haystack = String(addressOrZip || '').toLowerCase()
-  for (const hint of CITY_ZONE_HINTS) {
-    if (!hint.pattern.test(haystack)) continue
-    const hit = active.find(zone =>
-      hint.nameIncludes.some(keyword => zone.zone_name.toLowerCase().includes(keyword))
-    )
-    if (hit) return hit
+  const zipLike = extractZipCodes(addressOrZip)
+  const metroMatches = zipLike
+    .map(zip => greaterAustinFallbackZone(zip, active))
+    .filter((zone): zone is T => Boolean(zone))
+
+  if (metroMatches.length > 0) {
+    return pickHighestFeeZone(metroMatches)
   }
 
-  return null
+  const trimmed = String(addressOrZip || '').trim()
+  if (/^\d{5}(?:-\d{4})?$/.test(trimmed)) return null
+
+  return matchCityZone(addressOrZip, active)
 }
 
 /**
